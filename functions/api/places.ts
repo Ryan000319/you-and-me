@@ -344,8 +344,9 @@ async function queryNominatim(
   lng: number,
   craving: string,
   area: string,
+  delta = 0.055,
+  fallbackCuisine = '',
 ): Promise<RawCandidate[]> {
-  const delta = 0.045;
   const viewbox = `${(lng - delta).toFixed(5)},${(lat + delta).toFixed(5)},${(lng + delta).toFixed(5)},${(lat - delta).toFixed(5)}`;
   const searchTerm = craving
     ? `${craving}${area ? ` ${area}` : ''}`
@@ -357,7 +358,7 @@ async function queryNominatim(
     extratags: '1',
     bounded: '1',
     viewbox,
-    limit: '10',
+    limit: '12',
     q: searchTerm,
   });
 
@@ -429,7 +430,7 @@ async function queryNominatim(
         name,
         lat: rLat,
         lng: rLng,
-        cuisine: stripEmojis(row.extratags?.cuisine || craving),
+        cuisine: stripEmojis(row.extratags?.cuisine || fallbackCuisine),
         amenity: typ || 'restaurant',
         neighborhood: subArea,
         city,
@@ -450,13 +451,14 @@ async function queryPhoton(
   lng: number,
   craving: string,
   area: string,
+  fallbackCuisine = '',
 ): Promise<RawCandidate[]> {
   const q = craving || 'cafe';
   const params = new URLSearchParams({
     q,
     lat: lat.toFixed(5),
     lon: lng.toFixed(5),
-    limit: '10',
+    limit: '12',
   });
 
   try {
@@ -529,7 +531,7 @@ async function queryPhoton(
         name,
         lat: rLat,
         lng: rLng,
-        cuisine: craving,
+        cuisine: fallbackCuisine,
         amenity: osmValue || 'restaurant',
         neighborhood: subArea,
         city,
@@ -677,8 +679,17 @@ function deduplicateAndRank(
     for (const token of cravingTokens) {
       if (hay.includes(token)) score += 28;
     }
-    if (cravingLower.includes('coffee') && (c.amenity === 'cafe' || hay.includes('coffee'))) {
-      score += 24;
+    if (cravingLower.includes('coffee') || cravingLower.includes('cafe') || cravingLower.includes('latte') || cravingLower.includes('matcha') || cravingLower.includes('tea')) {
+      if (c.amenity === 'cafe' || c.amenity === 'bakery' || hay.includes('coffee') || hay.includes('cafe')) {
+        score += 28;
+      }
+    }
+    if (/(ramen|noodle|soup|pasta|sushi|burger|bistro|steak|dinner|supper)/.test(cravingLower)) {
+      if (c.amenity === 'restaurant' || c.amenity === 'fast_food' || hay.includes('restaurant') || hay.includes('noodle') || hay.includes('ramen')) {
+        score += 22;
+      } else if (c.amenity === 'cafe' && !hay.includes('ramen') && !hay.includes('noodle')) {
+        score -= 8;
+      }
     }
     if (cravingLower.includes('ramen') && hay.includes('ramen')) score += 32;
     if (cravingLower.includes('pasta') && (hay.includes('italian') || hay.includes('pasta'))) {
@@ -775,15 +786,16 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
 
   let combined = [...nomRes, ...photonRes, ...overpassRes];
 
-  // If a narrow craving query in a smaller town returned few hits, run a broad local sweep
-  // so users still get real nearby restaurants and cafes rather than empty results.
-  if (combined.length < 4 && q) {
-    const [broadNomRest, broadNomCafe, broadPhoton] = await Promise.all([
-      queryNominatim(lat, lng, 'restaurant', area),
-      queryNominatim(lat, lng, 'cafe', area),
+  // If a narrow craving query in a smaller town returned few hits, run a wider local sweep
+  // so users get a full list of real nearby restaurants, cafes, and bakeries.
+  if (combined.length < 8 && q) {
+    const [broadNomRest, broadNomCafe, broadNomFood, broadPhoton] = await Promise.all([
+      queryNominatim(lat, lng, 'restaurant', area, 0.085),
+      queryNominatim(lat, lng, 'cafe', area, 0.085),
+      queryNominatim(lat, lng, 'bakery', area, 0.085),
       queryPhoton(lat, lng, 'restaurant', area),
     ]);
-    combined = [...combined, ...broadNomRest, ...broadNomCafe, ...broadPhoton];
+    combined = [...combined, ...broadNomRest, ...broadNomCafe, ...broadNomFood, ...broadPhoton];
   }
 
   const places = deduplicateAndRank(combined, lat, lng, q, limit);
