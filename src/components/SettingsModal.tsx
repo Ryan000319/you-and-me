@@ -338,7 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className={`seg-btn${activeTab === 'apps' ? ' is-active' : ''}`}
               onClick={() => setActiveTab('apps')}
             >
-              Connected Social Apps
+              Quick Lookup Apps
             </button>
             <button
               type="button"
@@ -365,7 +365,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {activeTab === 'apps' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <p style={{ fontSize: 14.5, color: 'var(--ink-secondary)' }}>
-                Toggling an app immediately updates both the badges on map Place Cards and which live scan nodes run in the AI Discovery Flow.
+                No social media sign-in or password is needed. Choose which 1-tap lookup buttons appear on your map spot cards to inspect extra photos and reviews on Google Maps, TikTok, Xiaohongshu, Instagram, or Facebook.
               </p>
               <div className="settings-grid-2">
                 {SOCIAL_KEYS.map((key) => {
@@ -384,7 +384,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div>
                             <div style={{ fontWeight: 700, fontSize: 15 }}>{meta.name}</div>
                             <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                              {enabled ? 'Active in scan & cards' : 'Paused'}
+                              {enabled ? 'Shown on spot cards' : 'Hidden'}
                             </div>
                           </div>
                         </div>

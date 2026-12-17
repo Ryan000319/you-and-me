@@ -3,6 +3,7 @@ import { X, Copy, CalendarPlus, Check, ExternalLink } from 'lucide-react';
 import type { DateInvitePayload, FontPairingKey, Place, ThemeKey } from '../types';
 import { downloadDateInviteIcs } from '../utils/ics';
 import { buildInviteShareUrl } from '../utils/inviteUrl';
+import { PlacePhoto } from './PlacePhoto';
 
 interface DateInviteModalProps {
   places: Place[];
@@ -63,8 +64,9 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
     [places, venueId]
   );
 
-  const payload: DateInvitePayload = useMemo(
-    () => ({
+  const payload: DateInvitePayload | null = useMemo(() => {
+    if (!venue) return null;
+    return {
       id: `inv-${venue.id}`,
       venueId: venue.id,
       venueName: venue.name,
@@ -85,12 +87,46 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
       theme,
       fontPairing,
       rsvpStatus,
-    }),
-    [venue, guestName, dateISO, time24, vibeTag, personalNote, theme, fontPairing, rsvpStatus]
-  );
+    };
+  }, [venue, guestName, dateISO, time24, vibeTag, personalNote, theme, fontPairing, rsvpStatus]);
 
-  const shareUrl = useMemo(() => buildInviteShareUrl(payload), [payload]);
+  const shareUrl = useMemo(() => (payload ? buildInviteShareUrl(payload) : ''), [payload]);
   const { dateStr, timeStr } = formatDateLabel(dateISO, time24);
+
+  if (!venue || !payload) {
+    return (
+      <div
+        className="modal-scrim"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dateInviteHeading"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        <div className="modal-box" style={{ maxWidth: 420 }}>
+          <div className="modal-head">
+            <h2 id="dateInviteHeading" className="modal-title">
+              Send a Date Invite
+            </h2>
+            <button
+              type="button"
+              className="icon-close-btn"
+              onClick={onClose}
+              aria-label="Close Date Invite"
+            >
+              <X size={16} strokeWidth={1.85} />
+            </button>
+          </div>
+          <div className="modal-body">
+            <p style={{ fontSize: 14.5, color: 'var(--ink-secondary)' }}>
+              Pick or search for a spot on the map first, then create a Date Invite for it.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const handleCopyLink = () => {
     if (navigator.clipboard?.writeText) {
@@ -276,7 +312,9 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                 </div>
 
                 <div className="stationery-photo-wrap">
-                  <img src={venue.image} alt={venue.name} className="stationery-photo" />
+                  {venue ? (
+                    <PlacePhoto place={venue} size="card" className="stationery-photo" />
+                  ) : null}
                 </div>
 
                 <div className="stationery-body">

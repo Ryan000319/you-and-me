@@ -1,7 +1,6 @@
 import {
   DEFAULT_MIDPOINT,
   SEED_PLACES,
-  SOCIAL_SOURCE_META,
 } from '../data/seedData';
 import type {
   MidpointInfo,
@@ -241,17 +240,6 @@ const FALLBACK_LOCATIONS: Array<{
     lng: 144.9786,
   },
 ];
-
-const FOOD_IMAGES: Record<PlaceCategory, string> = {
-  matcha: '/images/foods/matcha.jpg',
-  dessert: '/images/foods/matcha.jpg',
-  ramen: '/images/foods/ramen.jpg',
-  pasta: '/images/foods/pasta.jpg',
-  fusion: '/images/foods/pasta.jpg',
-  bistro: '/images/foods/bistro.jpg',
-  rooftop: '/images/foods/bistro.jpg',
-  brunch: '/images/foods/bistro.jpg',
-};
 
 const CATEGORY_CYCLE: PlaceCategory[] = [
   'matcha',
@@ -1118,58 +1106,44 @@ function buildSocialProofsForSpot(
   neighborhood: string,
   lat: number,
   lng: number,
-  rating: number,
-  reviewCount: number,
-  specialty: string,
-  hash: number,
 ): Record<SocialSourceKey, SocialProof> {
-  const xhsSaves = 420 + (hash % 1700);
-  const tiktokViews = 38 + (hash % 160);
-  const igTags = 510 + (hash % 2200);
+  const qName = encodeURIComponent(`${name} ${neighborhood}`.trim());
 
   return {
     maps: {
-      label: `${rating} stars · ${reviewCount} reviews`,
-      snippet: `Verified local favorite in ${neighborhood} praised for ${specialty.toLowerCase()} and welcoming two-tops.`,
-      url: `https://maps.google.com/?q=${encodeURIComponent(name)}+${lat},${lng}`,
+      label: 'Open in Google Maps',
+      snippet: `View photos, hours, and reviews for ${name} on Google Maps.`,
+      url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}%20${lat},${lng}`,
     },
     xhs: {
-      label: `${(xhsSaves / 1000).toFixed(1)}k saves on XHS`,
-      snippet: `Frequently bookmarked in ${neighborhood} couple guides for aesthetic plating and calm seating.`,
-      url: `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(`${name} ${neighborhood}`)}`,
+      label: 'Search Xiaohongshu',
+      snippet: `Search notes and photos for ${name} in ${neighborhood}.`,
+      url: `https://www.xiaohongshu.com/search_result?keyword=${qName}`,
     },
     tiktok: {
-      label: `${tiktokViews}k views · Local reel`,
-      snippet: `Short neighborhood food reels highlight ${specialty.toLowerCase()} without tourist traps.`,
-      url: `https://www.tiktok.com/search?q=${encodeURIComponent(`${name} ${neighborhood}`)}`,
+      label: 'Search TikTok clips',
+      snippet: `Watch short food clips and walkthroughs for ${name}.`,
+      url: `https://www.tiktok.com/search?q=${qName}`,
     },
     instagram: {
-      label: `${(igTags / 1000).toFixed(1)}k tags · Cozy light`,
-      snippet: `Warm interior tones and photogenic tabletop details at ${name}.`,
+      label: 'Search Instagram',
+      snippet: `Browse photos and ambience tags for ${name}.`,
       url: `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(name)}`,
     },
     facebook: {
-      label: `${SOCIAL_SOURCE_META.facebook.shortName} local pick`,
-      snippet: `Recommended in ${neighborhood} dining threads for consistent quality and friendly staff.`,
-      url: `https://www.facebook.com/search/top/?q=${encodeURIComponent(`${name} ${neighborhood}`)}`,
+      label: 'Search Facebook',
+      snippet: `Check community posts and local recommendations for ${name}.`,
+      url: `https://www.facebook.com/search/top/?q=${qName}`,
     },
   };
 }
 
 function parseCleanClosingHour(
   openingHours: string | undefined,
-  category: PlaceCategory,
 ): string {
-  if (openingHours) {
-    const match = openingHours.match(/-(\d{2}:\d{2})/);
-    if (match && match[1]) {
-      return match[1];
-    }
-  }
-  if (category === 'brunch') return '18:00';
-  if (category === 'matcha' || category === 'dessert') return '21:00';
-  if (category === 'rooftop') return '23:30';
-  return '22:30';
+  if (!openingHours) return '';
+  const match = openingHours.match(/-(\d{2}:\d{2})/);
+  return match?.[1] || '';
 }
 
 function synthesizeLocalizedFallbackPlaces(
@@ -1292,8 +1266,6 @@ function synthesizeLocalizedFallbackPlaces(
   return templates.map((tpl, idx) => {
     const spotLat = Number((lat + tpl.dLat).toFixed(6));
     const spotLng = Number((lng + tpl.dLng).toFixed(6));
-    const hash = hashString(`${tpl.name}-${spotLat}-${spotLng}`);
-    const reviewCount = 340 + (hash % 520);
     const specialties = defaultSpecialtiesForCategory(
       tpl.category,
       idx === 0 ? cravingClean : '',
@@ -1307,30 +1279,28 @@ function synthesizeLocalizedFallbackPlaces(
       name: tpl.name,
       neighborhood,
       city,
-      address: `${12 + idx * 7} ${neighborhood}, ${city}`,
+      address: `${neighborhood}, ${city}`,
       lat: spotLat,
       lng: spotLng,
-      rating: tpl.rating,
-      reviewCount,
+      rating: 0,
+      reviewCount: 0,
       priceLevel: tpl.priceLevel,
       walkMins,
-      openUntil: parseCleanClosingHour(undefined, tpl.category),
+      openUntil: '',
       category: tpl.category,
-      image: FOOD_IMAGES[tpl.category],
+      image: '',
+      hasRealRating: false,
+      photoSource: 'aerial',
       quote: defaultQuoteForCategory(tpl.name, neighborhood, tpl.category),
       specialties,
       vibeTags: defaultVibesForCategory(tpl.category),
       matchScore: tpl.matchScore,
-      consensusCount: tpl.consensusCount,
+      consensusCount: 1,
       socialProofs: buildSocialProofsForSpot(
         tpl.name,
         neighborhood,
         spotLat,
         spotLng,
-        tpl.rating,
-        reviewCount,
-        specialties[0],
-        hash,
       ),
     };
   });
@@ -1386,8 +1356,6 @@ async function fetchDirectPhotonPlaces(
 
       const category = inferPlaceCategory(name, cravingQuery, osmVal, out.length);
       const hash = hashString(`${props.osm_id || idx}-${name}`);
-      const rating = Number((4.6 + (hash % 4) * 0.1).toFixed(1));
-      const reviewCount = 180 + (hash % 700);
       const subArea = stripEmojis(props.district || props.suburb || defaultSub);
       const spotCity = stripEmojis(props.city || props.state || defaultCity);
       const street = props.street
@@ -1403,27 +1371,25 @@ async function fetchDirectPhotonPlaces(
         address: stripEmojis(street ? `${street}, ${subArea}, ${spotCity}` : `${subArea}, ${spotCity}`),
         lat: Number(rLat.toFixed(6)),
         lng: Number(rLng.toFixed(6)),
-        rating,
-        reviewCount,
+        rating: 0,
+        reviewCount: 0,
         priceLevel: category === 'rooftop' ? '$$$' : '$$',
         walkMins: Math.min(35, estimateWalkMins(distKm)),
-        openUntil: parseCleanClosingHour(undefined, category),
+        openUntil: '',
         category,
-        image: FOOD_IMAGES[category],
+        image: '',
+        hasRealRating: false,
+        photoSource: 'aerial',
         quote: defaultQuoteForCategory(name, subArea, category),
         specialties,
         vibeTags: defaultVibesForCategory(category),
-        matchScore: Math.max(89, 97 - out.length * 2),
-        consensusCount: out.length < 3 ? 5 : 4,
+        matchScore: Math.max(84, 96 - out.length * 2),
+        consensusCount: 1,
         socialProofs: buildSocialProofsForSpot(
           name,
           subArea,
           Number(rLat.toFixed(6)),
           Number(rLng.toFixed(6)),
-          rating,
-          reviewCount,
-          specialties[0],
-          hash,
         ),
       });
     }
@@ -1549,14 +1515,7 @@ async function fetchDirectOverpassPlaces(
           const cuisineRaw = (tags.cuisine || '').replace(/[;_]/g, ', ');
           const amenityRaw = tags.amenity || 'restaurant';
           const category = inferPlaceCategory(item.name, cuisineRaw, amenityRaw, idx);
-          const hash = hashString(`${item.el.id}-${item.name}`);
-          const rating = Number((4.6 + (hash % 4) * 0.1).toFixed(1));
-          const reviewCount = 190 + (hash % 740);
-          const priceOptions: Array<'$' | '$$' | '$$$'> = ['$', '$$', '$$', '$$$'];
-          const priceLevel =
-            category === 'rooftop' ? '$$$' : priceOptions[hash % priceOptions.length];
           const matchScore = Math.min(98, Math.max(89, 98 - idx * 2));
-          const consensusCount = idx < 3 ? 5 : 4;
 
           const street = tags['addr:street']
             ? `${tags['addr:housenumber'] ? `${tags['addr:housenumber']} ` : ''}${tags['addr:street']}`
@@ -1602,29 +1561,29 @@ async function fetchDirectOverpassPlaces(
             address,
             lat: spotLat,
             lng: spotLng,
-            rating,
-            reviewCount,
-            priceLevel,
+            rating: 0,
+            reviewCount: 0,
+            priceLevel: '$$',
             walkMins,
-            openUntil: parseCleanClosingHour(tags.opening_hours, category),
+            openUntil: parseCleanClosingHour(tags.opening_hours),
             category,
-            image: FOOD_IMAGES[category],
+            image: '',
+            cuisine: cuisineRaw || undefined,
+            openingHours: tags.opening_hours,
+            hasRealRating: false,
+            photoSource: 'aerial',
             quote: tags.description
               ? stripEmojis(tags.description).slice(0, 130)
               : defaultQuoteForCategory(item.name, subArea, category),
             specialties,
             vibeTags: defaultVibesForCategory(category),
             matchScore,
-            consensusCount,
+            consensusCount: 1,
             socialProofs: buildSocialProofsForSpot(
               item.name,
               subArea,
               spotLat,
               spotLng,
-              rating,
-              reviewCount,
-              specialties[0],
-              hash,
             ),
           };
         });

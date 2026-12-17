@@ -700,13 +700,25 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       btn.type = 'button';
       btn.className = `ym-pin-btn${isSelected ? ' is-selected' : ''}`;
       btn.style.animationDelay = `${idx * 60}ms`;
-      btn.setAttribute('aria-label', `${place.name}, rated ${place.rating}`);
+      btn.setAttribute(
+        'aria-label',
+        place.hasRealRating && place.rating > 0
+          ? `${place.name}, rated ${place.rating}`
+          : place.name,
+      );
 
-      const shortName = place.name.split(' ').slice(0, 2).join(' ');
-      const label = isSelected
-        ? `${place.rating.toFixed(1)} · ${shortName}`
-        : `${place.rating.toFixed(1)}`;
-      const matchBadge = `<span class="ym-pin-match tabular">${place.matchScore}%</span>`;
+      const rawShort = place.name.split(' ').slice(0, 3).join(' ');
+      const shortName = rawShort.length > 18 ? `${rawShort.slice(0, 17).trimEnd()}...` : rawShort;
+      const label =
+        place.hasRealRating && place.rating > 0
+          ? isSelected
+            ? `${place.rating.toFixed(1)} · ${shortName}`
+            : `${place.rating.toFixed(1)}`
+          : shortName;
+      const matchBadge =
+        place.hasRealRating && place.matchScore > 0
+          ? `<span class="ym-pin-match tabular">${place.matchScore}%</span>`
+          : '';
 
       btn.innerHTML =
         `<span class="ym-pin-capsule tabular">${getCategoryIconSvg(place.category)}<span>${label}</span>${matchBadge}</span>` +
@@ -876,11 +888,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             fontWeight: 700,
             color: 'var(--ink-primary)',
             whiteSpace: 'nowrap',
-            maxWidth: 'calc(100% - 24px)',
+            maxWidth: 'calc(100% - 140px)',
           }}
         >
           <MapPin size={15} strokeWidth={2.1} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-          <span>Click anywhere on the map to set your exact location</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Tap map to set your pin</span>
           {onCancelPinDrop && (
             <button
               type="button"
@@ -1016,7 +1028,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 x: compactIos ? 28 + (idx % 3) * 19 : 28 + (idx % 4) * 15,
                 y: compactIos ? 24 + (idx % 2) * 18 : 26 + (idx % 2) * 20,
               };
-              const shortName = place.name.split(' ').slice(0, 2).join(' ');
+              const rawShort = place.name.split(' ').slice(0, 3).join(' ');
+              const shortName = rawShort.length > 18 ? `${rawShort.slice(0, 17).trimEnd()}...` : rawShort;
+              const fallbackLabel =
+                place.hasRealRating && place.rating > 0
+                  ? isSelected
+                    ? `${place.rating.toFixed(1)} · ${shortName}`
+                    : place.rating.toFixed(1)
+                  : shortName;
               return (
                 <button
                   key={place.id}
@@ -1031,12 +1050,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 >
                   <span className="ym-pin-capsule tabular">
                     {renderFallbackCategoryIcon(place.category)}
-                    <span>
-                      {isSelected
-                        ? `${place.rating.toFixed(1)} · ${shortName}`
-                        : place.rating.toFixed(1)}
-                    </span>
-                    <span className="ym-pin-match tabular">{place.matchScore}%</span>
+                    <span>{fallbackLabel}</span>
+                    {place.hasRealRating && place.matchScore > 0 && (
+                      <span className="ym-pin-match tabular">{place.matchScore}%</span>
+                    )}
                   </span>
                   <span className="ym-pin-pointer" aria-hidden="true" />
                 </button>

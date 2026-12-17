@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, SlidersHorizontal, Heart, Award } from 'lucide-react';
+import { Plus, SlidersHorizontal, Heart, Award, Trash2 } from 'lucide-react';
 import type { AiProviderKey, DateThread, Place } from '../types';
 
 interface HistorySidebarProps {
@@ -9,6 +9,7 @@ interface HistorySidebarProps {
   activeProvider: AiProviderKey;
   onSelectThread: (threadId: string) => void;
   onNewThread: () => void;
+  onDeleteThread?: (threadId: string) => void;
   onFocusPlace: (placeId: string) => void;
   onOpenSettings: () => void;
 }
@@ -29,6 +30,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   activeProvider,
   onSelectThread,
   onNewThread,
+  onDeleteThread,
   onFocusPlace,
   onOpenSettings,
 }) => {
@@ -117,18 +119,52 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           threads.map((t) => {
             const isActive = t.id === activeThreadId;
             return (
-              <button
+              <div
                 key={t.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 className={`thread-item${isActive ? ' is-active' : ''}`}
                 onClick={() => onSelectThread(t.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectThread(t.id);
+                  }
+                }}
               >
                 <div className="thread-top">
                   <span className="thread-title">{t.title}</span>
-                  <span className="thread-time tabular">{t.updatedAt}</span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                    <span className="thread-time tabular">{t.updatedAt}</span>
+                    {onDeleteThread && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteThread(t.id);
+                        }}
+                        aria-label={`Delete ${t.title}`}
+                        title="Delete chat"
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: 6,
+                          border: 'none',
+                          background: 'transparent',
+                          color: 'var(--ink-tertiary)',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <Trash2 size={13} strokeWidth={1.9} />
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <span className="thread-sub">{t.subtitle}</span>
-              </button>
+              </div>
             );
           })}
 
@@ -155,7 +191,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                     }}
                   >
                     <Heart size={13} fill="currentColor" strokeWidth={1.8} />
-                    {p.rating.toFixed(1)}
+                    {p.hasRealRating && p.rating > 0 ? p.rating.toFixed(1) : 'Saved'}
                   </span>
                 </div>
                 <span className="thread-sub">

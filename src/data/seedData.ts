@@ -511,99 +511,24 @@ export const INITIAL_DISCOVERY_TRACE: DiscoveryTrace = {
   ],
 };
 
-export const INITIAL_THREADS: DateThread[] = [
-  {
-    id: 'thread-friday-matcha',
-    title: 'Friday Matcha & Ramen Date',
-    subtitle: 'Nakameguro · 3 verified picks',
-    updatedAt: 'Just now',
-    activePlaceIds: ['matcha-kissa-nori', 'menya-tsuki-ramen', 'siam-and-nonna'],
-    selectedPlaceId: 'matcha-kissa-nori',
+export function createCleanWelcomeThread(areaLabel?: string): DateThread {
+  return {
+    id: 'thread-welcome',
+    title: 'New Food Search',
+    subtitle: areaLabel ? `Near ${areaLabel}` : 'Ask cravings or pick a starter prompt',
+    updatedAt: 'Now',
+    activePlaceIds: [],
+    selectedPlaceId: undefined,
     partnerJoined: false,
     partnerName: 'Maya',
-    roomCode: 'YNM-482',
-    roomSlug: 'nakameguro-8k2m',
+    roomCode: 'YNM-101',
+    roomSlug: 'table-welcome',
     midpoint: DEFAULT_MIDPOINT,
-    messages: [
-      {
-        id: 'msg-1',
-        role: 'you',
-        senderName: 'You',
-        text: 'Looking for a cozy Friday evening near the Meguro canal — warm ramen plus an aesthetic matcha dessert spot nearby.',
-        timestamp: '7:12 PM',
-      },
-      {
-        id: 'msg-2',
-        role: 'assistant',
-        senderName: 'You & Me Concierge',
-        text: 'I cross-referenced Google Maps, Xiaohongshu, TikTok, Instagram, and Facebook around your halfway point. Start with silky truffle-shoyu broth at Menya Tsuki Ramen, then take a 6-minute canal stroll to Matcha Kissa Nori for warm strawberry daifuku and Uji matcha tiramisu.',
-        timestamp: '7:12 PM',
-        discoveryTrace: INITIAL_DISCOVERY_TRACE,
-        placeIds: ['matcha-kissa-nori', 'menya-tsuki-ramen', 'siam-and-nonna'],
-      },
-    ],
-  },
-  {
-    id: 'thread-brunch-besties',
-    title: 'Sunday Sunroom Brunch',
-    subtitle: 'Daikanyama · 2 saved picks',
-    updatedAt: 'Yesterday',
-    activePlaceIds: ['maison-soleil-brunch', 'atelier-sucre-parfait'],
-    selectedPlaceId: 'maison-soleil-brunch',
-    partnerJoined: false,
-    partnerName: 'Maya',
-    roomCode: 'YNM-719',
-    roomSlug: 'daikanyama-3p9r',
-    midpoint: DEFAULT_MIDPOINT,
-    messages: [
-      {
-        id: 'msg-b1',
-        role: 'you',
-        senderName: 'You',
-        text: 'Sunny weekend brunch with fluffy pancakes and good natural light for photos.',
-        timestamp: 'Sun 10:15 AM',
-      },
-      {
-        id: 'msg-b2',
-        role: 'assistant',
-        senderName: 'You & Me Concierge',
-        text: 'Maison Soleil Salon is the strongest cross-app consensus (5/5 apps agree) for sunlit ricotta soufflé pancakes, and Atelier Sucre Parfait is a 5-minute walk away if you want seasonal peach parfaits afterward.',
-        timestamp: 'Sun 10:15 AM',
-        placeIds: ['maison-soleil-brunch', 'atelier-sucre-parfait'],
-      },
-    ],
-  },
-  {
-    id: 'thread-late-night',
-    title: 'Late-Night Cozy Cravings',
-    subtitle: 'Open past 11 PM · 2 spots',
-    updatedAt: 'Tue',
-    activePlaceIds: ['yozora-yuzu-ramen', 'lantern-terrace'],
-    selectedPlaceId: 'yozora-yuzu-ramen',
-    partnerJoined: false,
-    partnerName: 'Maya',
-    roomCode: 'YNM-205',
-    roomSlug: 'ebisu-night-6q1v',
-    midpoint: DEFAULT_MIDPOINT,
-    messages: [
-      {
-        id: 'msg-l1',
-        role: 'you',
-        senderName: 'You',
-        text: 'Post-movie cravings that are genuinely open late and quiet enough to talk.',
-        timestamp: 'Tue 10:42 PM',
-      },
-      {
-        id: 'msg-l2',
-        role: 'assistant',
-        senderName: 'You & Me Concierge',
-        text: 'Verified live closing hours: Yozora Yuzu Broth serves bright citrus shio ramen until 1:00 AM with almost no line, while Lantern Rooftop Bistro stays open until 11:30 PM if you want string-lit small plates.',
-        timestamp: 'Tue 10:42 PM',
-        placeIds: ['yozora-yuzu-ramen', 'lantern-terrace'],
-      },
-    ],
-  },
-];
+    messages: [],
+  };
+}
+
+export const INITIAL_THREADS: DateThread[] = [createCleanWelcomeThread()];
 
 export const QUICK_CRAVING_CHIPS: string[] = [
   'Cozy ramen under $25',
@@ -615,10 +540,10 @@ export const QUICK_CRAVING_CHIPS: string[] = [
 ];
 
 export const SURPRISE_US_PROMPTS: string[] = [
-  'Surprise us with a cozy hidden canal matcha and dessert date near our midpoint',
-  'Surprise us with a romantic string-lit rooftop dinner and handmade pasta nearby',
-  'Surprise us with a playful spicy Thai and burrata pasta compromise spot',
-  'Surprise us with a dreamy Daikanyama sunroom brunch and peach parfait stroll',
+  'Surprise us with a cozy dessert, tea, or cafe date spot nearby',
+  'Surprise us with a warm noodle, soup, or comfort dinner nearby',
+  'Surprise us with a lovely atmospheric dinner date spot nearby',
+  'Surprise us with a relaxed weekend brunch and coffee walk nearby',
 ];
 
 export const DEFAULT_SETTINGS: AppSettings = {

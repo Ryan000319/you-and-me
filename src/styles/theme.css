@@ -468,6 +468,7 @@ textarea:focus-visible {
 .thread-item {
   width: 100%;
   text-align: left;
+  cursor: pointer;
   padding: 11px 12px;
   border-radius: var(--radius-md);
   border: 1px solid transparent;

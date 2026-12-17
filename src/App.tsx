@@ -2,8 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Menu, Heart, SlidersHorizontal, X } from 'lucide-react';
 import {
   DEFAULT_MIDPOINT,
-  SEED_PLACES,
   SURPRISE_US_PROMPTS,
+  createCleanWelcomeThread,
 } from './data/seedData';
 import type { ActiveLocationContext } from './services/aiService';
 import {
@@ -88,15 +88,15 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [threads, setThreads] = useState<DateThread[]>(() => loadThreads());
   const [activeThreadId, setActiveThreadId] = useState<string>(
-    () => loadThreads()[0]?.id || 'thread-friday-matcha'
+    () => loadThreads()[0]?.id || 'thread-welcome'
   );
   const [customPlaces, setCustomPlaces] = useState<Place[]>(() => loadCustomPlaces());
   const [savedPlaceIds, setSavedPlaceIds] = useState<string[]>(() => loadSavedPlaceIds());
   const [visitedStampIds, setVisitedStampIds] = useState<string[]>(() => loadVisitedStampIds());
 
   const [activeLocation, setActiveLocation] = useState<ActiveLocationContext>({
-    label: 'Nakameguro',
-    city: 'Tokyo',
+    label: 'Locating...',
+    city: '',
     lat: DEFAULT_MIDPOINT.lat,
     lng: DEFAULT_MIDPOINT.lng,
   });
@@ -311,19 +311,11 @@ export const App: React.FC = () => {
     }
   }, [showToast, applyRoomSnapshot, openSettings]);
 
-  // Merge seed places + discovered nearby/AI places
+  // Discovered nearby/AI places + saved/passport flags
   const places: Place[] = useMemo(() => {
     const savedSet = new Set(savedPlaceIds);
     const stampSet = new Set(visitedStampIds);
-    const merged = [...SEED_PLACES];
-    const existingIds = new Set(merged.map((p) => p.id));
-    for (const cp of customPlaces) {
-      if (!existingIds.has(cp.id)) {
-        merged.push(cp);
-        existingIds.add(cp.id);
-      }
-    }
-    return merged.map((p) => ({
+    return customPlaces.map((p) => ({
       ...p,
       saved: savedSet.has(p.id),
       visitedStamp: stampSet.has(p.id),
@@ -374,12 +366,7 @@ export const App: React.FC = () => {
         }
       }
       setIsLocating(true);
-      const isNakameguro =
-        Math.abs(loc.lat - DEFAULT_MIDPOINT.lat) < 0.008 &&
-        Math.abs(loc.lng - DEFAULT_MIDPOINT.lng) < 0.008;
-      const newMidpoint = isNakameguro
-        ? DEFAULT_MIDPOINT
-        : createMidpointAroundArea(loc.lat, loc.lng, loc.label);
+      const newMidpoint = createMidpointAroundArea(loc.lat, loc.lng, loc.label);
 
       // Move map midpoint right away so MapLibre flies smoothly without waiting
       updateActiveThread((t) => ({
@@ -388,16 +375,11 @@ export const App: React.FC = () => {
       }));
 
       try {
-        const nearby = isNakameguro
-          ? SEED_PLACES.slice(0, 4)
-          : await fetchNearbyDiningPlaces(loc.lat, loc.lng, loc.label);
+        const nearby = await fetchNearbyDiningPlaces(loc.lat, loc.lng, loc.label);
 
         if (nearby.length > 0) {
           setCustomPlaces((prev) => {
-            const existing = new Set([
-              ...SEED_PLACES.map((p) => p.id),
-              ...prev.map((p) => p.id),
-            ]);
+            const existing = new Set(prev.map((p) => p.id));
             const additions = nearby.filter((p) => !existing.has(p.id));
             return additions.length > 0 ? [...prev, ...additions] : prev;
           });
@@ -575,9 +557,19 @@ export const App: React.FC = () => {
             true,
             'edge-ip',
           );
+        } else if (mounted) {
+          setLocationSource('fallback');
+          setActiveLocation((prev) =>
+            prev.label === 'Locating...' ? { ...prev, label: 'Explore Area' } : prev,
+          );
         }
       } catch {
-        // Stay gracefully on current area if offline
+        if (mounted) {
+          setLocationSource('fallback');
+          setActiveLocation((prev) =>
+            prev.label === 'Locating...' ? { ...prev, label: 'Explore Area' } : prev,
+          );
+        }
       }
     };
     void initStartupLocation();
@@ -700,6 +692,7 @@ export const App: React.FC = () => {
           knownPlaces: scopedPlaces,
           availablePlaces: scopedPlaces,
           activeLocation,
+          selectedPlace: selectedPlace || undefined,
           excludePlaceIds,
           onTraceUpdate: (trace) => setLiveTrace(trace),
         });
@@ -737,6 +730,7 @@ export const App: React.FC = () => {
         }
 
         const resultIds = result.places.map((p) => p.id);
+        const areaDisplay = (result.resolvedLocation || activeLocation).label;
         const aiMsg: ChatMessage = {
           id: `msg-ai-${Date.now()}`,
           role: 'assistant',
@@ -745,28 +739,44 @@ export const App: React.FC = () => {
           timestamp: nowTimeLabel(),
           discoveryTrace: result.trace,
           placeIds: resultIds,
+          followUpQuestions: result.followUpQuestions,
         };
 
         setDesktopCardHidden(false);
-        updateActiveThread((t) => ({
-          ...t,
-          subtitle: `${resultIds.length} verified picks · ${result.trace.totalSignals} signals`,
-          updatedAt: 'Just now',
-          activePlaceIds: resultIds.length > 0 ? resultIds : t.activePlaceIds,
-          selectedPlaceId: resultIds[0] || t.selectedPlaceId,
-          midpoint: result.midpoint || t.midpoint,
-          messages: [...t.messages, aiMsg],
-        }));
+        updateActiveThread((t) => {
+          const isDefaultTitle = t.title === 'New Food Search' || t.title === 'New Date Idea';
+          const autoTitle = trimmed.length > 34 ? `${trimmed.slice(0, 33).trimEnd()}...` : trimmed;
+          return {
+            ...t,
+            title: isDefaultTitle ? autoTitle : t.title,
+            subtitle:
+              resultIds.length > 0
+                ? `${resultIds.length} spots mapped · ${areaDisplay}`
+                : t.subtitle,
+            updatedAt: 'Just now',
+            activePlaceIds: resultIds.length > 0 ? resultIds : t.activePlaceIds,
+            selectedPlaceId: resultIds[0] || t.selectedPlaceId,
+            midpoint: result.midpoint || t.midpoint,
+            messages: [...t.messages, aiMsg],
+          };
+        });
 
         if (activeRoomIdRef.current) {
           void pushRoomMessage(activeRoomIdRef.current, aiMsg);
-          void syncRoomMapState(activeRoomIdRef.current, {
-            activePlaceIds: resultIds,
-            selectedPlaceId: resultIds[0],
-            places: result.places,
-            midpoint: result.midpoint,
-            activeLocation: result.resolvedLocation || activeLocation,
-          });
+          if (resultIds.length > 0) {
+            void syncRoomMapState(activeRoomIdRef.current, {
+              activePlaceIds: resultIds,
+              selectedPlaceId: resultIds[0],
+              places: result.places,
+              midpoint: result.midpoint,
+              activeLocation: result.resolvedLocation || activeLocation,
+            });
+          } else {
+            void syncRoomMapState(activeRoomIdRef.current, {
+              midpoint: result.midpoint,
+              activeLocation: result.resolvedLocation || activeLocation,
+            });
+          }
         }
       } catch (err) {
         const errMsg: ChatMessage = {
@@ -801,7 +811,53 @@ export const App: React.FC = () => {
       activeThread.activePlaceIds,
       places,
       activeLocation,
+      selectedPlace,
     ]
+  );
+
+  const handleClearChat = useCallback(() => {
+    updateActiveThread((t) => ({
+      ...t,
+      title: 'New Food Search',
+      subtitle: `Near ${activeLocation.label}`,
+      updatedAt: 'Now',
+      messages: [],
+    }));
+    showToast('Cleared chat history.');
+  }, [updateActiveThread, activeLocation.label, showToast]);
+
+  const handleDeleteThread = useCallback(
+    (threadId: string) => {
+      setThreads((prev) => {
+        const remaining = prev.filter((t) => t.id !== threadId);
+        if (remaining.length === 0) {
+          const fresh = createCleanWelcomeThread(activeLocation.label);
+          setActiveThreadId(fresh.id);
+          return [fresh];
+        }
+        if (activeThreadId === threadId) {
+          setActiveThreadId(remaining[0].id);
+        }
+        return remaining;
+      });
+      showToast('Removed chat.');
+    },
+    [activeThreadId, activeLocation.label, showToast]
+  );
+
+  const handleAskAboutPlace = useCallback(
+    (place: Place) => {
+      handleSelectPlace(place.id);
+      if (viewMode === 'mobile') {
+        setIosTab('chat');
+        if (iosSheetState === 'peek') setIosSheetState('half');
+      }
+      const areaHint = place.city || activeLocation.label;
+      void executeDiscovery(
+        `Tell me about ${place.name}${areaHint ? ` in ${areaHint}` : ''} — what is it known for, what dishes should we order, and what is the vibe like?`
+      );
+    },
+    [handleSelectPlace, viewMode, iosSheetState, executeDiscovery, activeLocation.label]
   );
 
   const handleNewThread = () => {
@@ -831,9 +887,9 @@ export const App: React.FC = () => {
 
     const newThread: DateThread = {
       id: newId,
-      title: 'New Date Idea',
+      title: 'New Food Search',
       subtitle: `Near ${activeLocation.label}`,
-      updatedAt: 'Just now',
+      updatedAt: 'Now',
       activePlaceIds: seededIds,
       selectedPlaceId: seededIds[0],
       partnerJoined: false,
@@ -841,22 +897,13 @@ export const App: React.FC = () => {
       roomCode: `YNM-${Math.floor(100 + Math.random() * 899)}`,
       roomSlug: `table-${Date.now().toString(36).slice(-4)}`,
       midpoint: threadMidpoint,
-      messages: [
-        {
-          id: `welcome-${Date.now()}`,
-          role: 'assistant',
-          senderName: 'You & Me Concierge',
-          text: `Ready for a new plan near ${activeLocation.label}. Share a craving, use Craving Mixer below, tap Surprise Us, or paste a social spot link.`,
-          timestamp: nowTimeLabel(),
-          placeIds: seededIds.slice(0, 2),
-        },
-      ],
+      messages: [],
     };
     setThreads((prev) => [newThread, ...prev]);
     setActiveThreadId(newId);
     setDesktopCardHidden(false);
     setIosDrawerOpen(false);
-    showToast(`Started a new Date Idea near ${activeLocation.label}.`);
+    showToast(`Started a new search near ${activeLocation.label}.`);
 
     // If no local places were cached yet for this city, fetch real nearby spots cleanly
     if (seededIds.length === 0) {
@@ -868,10 +915,7 @@ export const App: React.FC = () => {
         if (nearby.length === 0) return;
         const ids = nearby.map((p) => p.id);
         setCustomPlaces((prev) => {
-          const existing = new Set([
-            ...SEED_PLACES.map((p) => p.id),
-            ...prev.map((p) => p.id),
-          ]);
+          const existing = new Set(prev.map((p) => p.id));
           const additions = nearby.filter((p) => !existing.has(p.id));
           return additions.length > 0 ? [...prev, ...additions] : prev;
         });
@@ -1015,6 +1059,7 @@ export const App: React.FC = () => {
                 setDesktopCardHidden(false);
               }}
               onNewThread={handleNewThread}
+              onDeleteThread={handleDeleteThread}
               onFocusPlace={handleSelectPlace}
               onOpenSettings={() => openSettings('apps')}
             />
@@ -1066,6 +1111,7 @@ export const App: React.FC = () => {
                   onToggleSave={handleToggleSave}
                   onToggleStamp={handleToggleStamp}
                   onOpenDateInvite={(pid) => setDateInvitePlaceId(pid)}
+                  onAskAboutPlace={handleAskAboutPlace}
                   onToast={showToast}
                 />
               )}
@@ -1077,6 +1123,7 @@ export const App: React.FC = () => {
               places={places}
               activeProvider={settings.activeProvider}
               activeAreaLabel={activeLocation.label}
+              locationSource={locationSource}
               partnerJoined={Boolean(activeThread.partnerJoined)}
               partnerName={activeThread.partnerName || 'Maya'}
               liveTrace={liveTrace}
@@ -1087,6 +1134,9 @@ export const App: React.FC = () => {
               onFocusPlace={handleSelectPlace}
               onOpenInviteTable={() => setInviteTableOpen(true)}
               onOpenAiSettings={() => openSettings('ai')}
+              onLocateMe={() => void handleAutoDetectLocation()}
+              onTogglePinDrop={() => setPinDropMode((v) => !v)}
+              onClearChat={handleClearChat}
             />
           </section>
         ) : (
@@ -1306,6 +1356,7 @@ export const App: React.FC = () => {
                         onToggleSave={handleToggleSave}
                         onToggleStamp={handleToggleStamp}
                         onOpenDateInvite={(pid) => setDateInvitePlaceId(pid)}
+                        onAskAboutPlace={handleAskAboutPlace}
                         onToast={showToast}
                       />
                     ) : (
@@ -1314,6 +1365,7 @@ export const App: React.FC = () => {
                         places={places}
                         activeProvider={settings.activeProvider}
                         activeAreaLabel={activeLocation.label}
+                        locationSource={locationSource}
                         partnerJoined={Boolean(activeThread.partnerJoined)}
                         partnerName={activeThread.partnerName || 'Maya'}
                         liveTrace={liveTrace}
@@ -1325,6 +1377,9 @@ export const App: React.FC = () => {
                         onFocusPlace={handleSelectPlace}
                         onOpenInviteTable={() => setInviteTableOpen(true)}
                         onOpenAiSettings={() => openSettings('ai')}
+                        onLocateMe={() => void handleAutoDetectLocation()}
+                        onTogglePinDrop={() => setPinDropMode((v) => !v)}
+                        onClearChat={handleClearChat}
                       />
                     )}
                   </div>

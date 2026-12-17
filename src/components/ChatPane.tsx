@@ -9,6 +9,10 @@ import {
   X,
   KeyRound,
   AlertCircle,
+  MapPin,
+  Crosshair,
+  RotateCcw,
+  Sparkles,
 } from 'lucide-react';
 import type {
   AiProviderKey,
@@ -18,12 +22,14 @@ import type {
   Place,
 } from '../types';
 import { DiscoveryFlow } from './DiscoveryFlow';
+import { PlacePhoto } from './PlacePhoto';
 
 interface ChatPaneProps {
   messages: ChatMessage[];
   places: Place[];
   activeProvider: AiProviderKey;
   activeAreaLabel: string;
+  locationSource?: 'gps' | 'edge-ip' | 'manual' | 'fallback';
   partnerJoined: boolean;
   partnerName: string;
   liveTrace: DiscoveryTrace | null;
@@ -35,6 +41,9 @@ interface ChatPaneProps {
   onFocusPlace: (placeId: string) => void;
   onOpenInviteTable: () => void;
   onOpenAiSettings: () => void;
+  onLocateMe?: () => void;
+  onTogglePinDrop?: () => void;
+  onClearChat?: () => void;
 }
 
 const PROVIDER_PILL_LABELS: Record<AiProviderKey, string> = {
@@ -51,6 +60,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   places,
   activeProvider,
   activeAreaLabel,
+  locationSource,
   partnerJoined,
   partnerName,
   liveTrace,
@@ -62,6 +72,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onFocusPlace,
   onOpenInviteTable,
   onOpenAiSettings,
+  onLocateMe,
+  onTogglePinDrop,
+  onClearChat,
 }) => {
   const [draft, setDraft] = useState('');
   const [mixerOpen, setMixerOpen] = useState(false);
@@ -71,16 +84,18 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   const feedRef = useRef<HTMLDivElement | null>(null);
 
   const shortArea = activeAreaLabel.split(',')[0].trim() || 'nearby';
-  const dynamicCravingChips = useMemo(
+  const areaPhrase =
+    shortArea === 'Locating...' || shortArea === 'Explore Area' ? 'nearby' : `in ${shortArea}`;
+  const starterPrompts = useMemo(
     () => [
-      `Cozy coffee in ${shortArea}`,
-      'Best ramen nearby',
-      'Romantic dinner spot',
-      'Late-night bites',
-      `Matcha & dessert in ${shortArea}`,
+      `Best dinner spots ${areaPhrase}`,
+      `Cozy cafe and dessert ${areaPhrase}`,
+      `Local comfort food ${areaPhrase}`,
+      `Quiet romantic table ${areaPhrase}`,
     ],
-    [shortArea]
+    [areaPhrase]
   );
+  const dynamicCravingChips = starterPrompts;
 
   useEffect(() => {
     if (feedRef.current) {
@@ -138,6 +153,19 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               </span>
             )}
 
+            {onClearChat && messages.length > 0 && (
+              <button
+                type="button"
+                className="pill-action-btn"
+                onClick={onClearChat}
+                title="Clear messages"
+                aria-label="Clear chat"
+              >
+                <RotateCcw size={14} strokeWidth={1.9} />
+                <span>Clear</span>
+              </button>
+            )}
+
             <button
               type="button"
               className="pill-action-btn"
@@ -164,15 +192,29 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
           <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
             {partnerJoined ? `Co-planning with ${partnerName}` : 'Ask Together'}
           </span>
-          <button
-            type="button"
-            className="pill-action-btn"
-            style={{ height: 30, fontSize: 13.5 }}
-            onClick={onOpenInviteTable}
-          >
-            <UserPlus size={14} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
-            <span>Invite</span>
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            {onClearChat && messages.length > 0 && (
+              <button
+                type="button"
+                className="pill-action-btn"
+                style={{ height: 30, fontSize: 13 }}
+                onClick={onClearChat}
+                aria-label="Clear chat"
+              >
+                <RotateCcw size={13} strokeWidth={1.9} />
+                <span>Clear</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="pill-action-btn"
+              style={{ height: 30, fontSize: 13.5 }}
+              onClick={onOpenInviteTable}
+            >
+              <UserPlus size={14} strokeWidth={1.85} style={{ color: 'var(--accent)' }} />
+              <span>Invite</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -205,6 +247,156 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
 
       {/* Spacious Message Feed */}
       <div ref={feedRef} className="chat-feed">
+        {messages.length === 0 && !liveTrace && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+              padding: 14,
+              borderRadius: 18,
+              background: 'var(--surface-card)',
+              border: '1.5px solid var(--border-hairline)',
+              boxShadow: 'var(--shadow-sm)',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  color: 'var(--accent)',
+                }}
+              >
+                Getting Started
+              </span>
+              <h3
+                style={{
+                  fontFamily: 'var(--font-editorial)',
+                  fontSize: 19,
+                  fontWeight: 600,
+                  color: 'var(--ink-primary)',
+                }}
+              >
+                Find places together in 3 quick steps
+              </h3>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div
+                style={{
+                  padding: '9px 11px',
+                  borderRadius: 12,
+                  background: 'var(--surface-linen)',
+                  border: '1px solid var(--border-hairline)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                  1. Set your location: {activeAreaLabel}
+                  {locationSource === 'edge-ip' ? ' (estimated)' : ''}
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {onLocateMe && (
+                    <button
+                      type="button"
+                      className="btn-soft"
+                      style={{ height: 28, padding: '0 10px', fontSize: 12.5 }}
+                      onClick={onLocateMe}
+                    >
+                      <Crosshair size={12} strokeWidth={2} />
+                      <span>Locate Me</span>
+                    </button>
+                  )}
+                  {onTogglePinDrop && (
+                    <button
+                      type="button"
+                      className="btn-soft"
+                      style={{ height: 28, padding: '0 10px', fontSize: 12.5 }}
+                      onClick={onTogglePinDrop}
+                    >
+                      <MapPin size={12} strokeWidth={2} />
+                      <span>Drop Pin</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div
+                style={{
+                  padding: '9px 11px',
+                  borderRadius: 12,
+                  background: 'var(--surface-linen)',
+                  border: '1px solid var(--border-hairline)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)' }}>
+                  2. {activeProvider === 'gemini' ? 'Google Gemini AI ready' : 'Choose your AI mode'}
+                </div>
+                {activeProvider === 'gemini' ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                    Connected to Google Gemini for recommendations and spot Q&amp;A.
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
+                      Live Map Search works free right now — or connect a free Google Gemini key for deeper answers.
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn-soft is-accent"
+                        style={{ height: 28, padding: '0 10px', fontSize: 12.5 }}
+                        onClick={onOpenAiSettings}
+                      >
+                        <KeyRound size={12} strokeWidth={2} style={{ color: 'var(--accent)' }} />
+                        <span>Connect Free Gemini Key</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div
+                style={{
+                  padding: '9px 11px',
+                  borderRadius: 12,
+                  background: 'var(--surface-linen)',
+                  border: '1px solid var(--border-hairline)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 7,
+                }}
+              >
+                <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-primary)', display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <Sparkles size={13} strokeWidth={2} style={{ color: 'var(--accent)' }} />
+                  <span>3. Pick a starter or ask anything</span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {starterPrompts.map((prompt) => (
+                    <button
+                      key={prompt}
+                      type="button"
+                      className="craving-chip"
+                      disabled={isBusy}
+                      onClick={() => onSendPrompt(prompt)}
+                    >
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {messages.map((msg) => {
           if (msg.role === 'rsvp' && msg.rsvpMeta) {
             return (
@@ -275,6 +467,9 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   {msg.placeIds.map((pid) => {
                     const p = placeMap.get(pid);
                     if (!p) return null;
+                    const catLabel = p.cuisine
+                      ? p.cuisine.split(';')[0].replace(/_/g, ' ')
+                      : p.category;
                     return (
                       <button
                         key={p.id}
@@ -282,17 +477,12 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         className="chat-pick-btn"
                         onClick={() => onFocusPlace(p.id)}
                       >
-                        <img
-                          src={p.image}
-                          alt={p.name}
-                          width={44}
-                          height={44}
-                          className="chat-pick-img"
-                        />
+                        <PlacePhoto place={p} size="thumb" />
                         <div style={{ minWidth: 0 }}>
                           <div className="chat-pick-name">{p.name}</div>
                           <div className="chat-pick-sub tabular">
-                            {p.matchScore}% · {p.rating.toFixed(1)} · {p.walkMins} min
+                            {p.hasRealRating && p.rating > 0 ? `${p.rating.toFixed(1)} · ` : ''}
+                            {catLabel} · {p.walkMins} min walk
                           </div>
                         </div>
                         <ChevronRight size={17} strokeWidth={2} style={{ color: 'var(--accent)' }} />
@@ -301,6 +491,24 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                   })}
                 </div>
               )}
+
+              {msg.role === 'assistant' &&
+                msg.followUpQuestions &&
+                msg.followUpQuestions.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {msg.followUpQuestions.map((question) => (
+                      <button
+                        key={question}
+                        type="button"
+                        className="craving-chip"
+                        disabled={isBusy}
+                        onClick={() => onSendPrompt(question)}
+                      >
+                        {question}
+                      </button>
+                    ))}
+                  </div>
+                )}
             </div>
           );
         })}

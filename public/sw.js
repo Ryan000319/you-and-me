@@ -1,4 +1,4 @@
-const CACHE_NAME = 'you-and-me-shell-v3';
+const CACHE_NAME = 'you-and-me-shell-v4';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -45,7 +45,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put('/', copy)).catch(() => {});

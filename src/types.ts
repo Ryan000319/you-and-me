@@ -61,6 +61,13 @@ export interface Place {
   openUntil: string;
   category: PlaceCategory;
   image: string;
+  cuisine?: string;
+  website?: string;
+  phone?: string;
+  openingHours?: string;
+  wikimediaCommons?: string;
+  photoSource?: 'osm' | 'wikimedia' | 'website' | 'aerial';
+  hasRealRating?: boolean;
   quote: string;
   specialties: string[];
   vibeTags: string[];
@@ -87,6 +94,7 @@ export interface ChatMessage {
   timestamp: string;
   discoveryTrace?: DiscoveryTrace;
   placeIds?: string[];
+  followUpQuestions?: string[];
   rsvpMeta?: RsvpMeta;
   isError?: boolean;
 }

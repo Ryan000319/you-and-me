@@ -278,4 +278,126 @@ describe('aiService', () => {
     expect(ollamaList.ok).toBe(true);
     expect(ollamaList.models[0]).toBe('qwen2.5:14b');
   });
+
+  it('preserves followUpQuestions and empty places array during Gemini Q&A mode', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        replyText:
+                          'Matcha Kissa Nori is a quiet dessert house known for ceremonial whisked Uji matcha tiramisu and canal-facing booths.',
+                        parsedTags: ['matcha', 'qna'],
+                        places: [],
+                        followUpQuestions: [
+                          'What desserts are best there?',
+                          'Is it quiet enough for a conversation?',
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ places: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const geminiSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      activeProvider: 'gemini',
+      providerKeys: { gemini: 'AIzaTestFakeKey1234567890abcd' },
+    };
+
+    const result = await runDiscoveryQuery({
+      prompt: 'Tell me more about Matcha Kissa Nori',
+      enabledSources: ['maps', 'tiktok'],
+      settings: geminiSettings,
+      history: [],
+      availablePlaces: SEED_PLACES,
+      selectedPlace: SEED_PLACES[0],
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.places).toEqual([]);
+    expect(result.replyText).toContain('Matcha Kissa Nori');
+    expect(result.followUpQuestions).toEqual([
+      'What desserts are best there?',
+      'Is it quiet enough for a conversation?',
+    ]);
+  });
+
+  it('returns up to 5 honest spots with followUpQuestions and no fake metrics in Live Map Search', async () => {
+    const apiPlaces = Array.from({ length: 6 }, (_, idx) => ({
+      id: `osm-${idx + 1}`,
+      name: `Ipoh Spot ${idx + 1}`,
+      neighborhood: 'Ipoh Old Town',
+      city: 'Ipoh',
+      address: `Jalan Bandar ${idx + 1}`,
+      lat: 4.5975 + idx * 0.001,
+      lng: 101.0901 + idx * 0.001,
+      rating: 0,
+      reviewCount: 0,
+      hasRealRating: false,
+      priceLevel: '$$',
+      walkMins: 4 + idx,
+      openUntil: 'Varies',
+      category: 'local',
+      cuisine: 'malaysian',
+      image: '',
+      quote: 'Local restaurant listed on OpenStreetMap.',
+      specialties: ['Malaysian cuisine'],
+      vibeTags: ['Live Map'],
+      matchScore: 0,
+      consensusCount: 1,
+      socialProofs: {
+        maps: {
+          label: 'Open on Google Maps',
+          snippet: 'Check photos and reviews directly on Google Maps.',
+          url: `https://www.google.com/maps/search/?api=1&query=Ipoh+Spot+${idx + 1}`,
+        },
+      },
+    }));
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/places')) {
+        return new Response(JSON.stringify({ places: apiPlaces }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ elements: [], features: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const result = await runDiscoveryQuery({
+      prompt: 'best lunch spots in Ipoh',
+      enabledSources: ['maps', 'xhs', 'tiktok'],
+      settings: DEFAULT_SETTINGS,
+      history: [],
+      availablePlaces: [],
+      activeLocation: { label: 'Ipoh', city: 'Ipoh', lat: 4.5975, lng: 101.0901 },
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.places.length).toBe(5);
+    expect(result.places.every((p) => p.hasRealRating === false && p.rating === 0)).toBe(true);
+    expect(result.followUpQuestions?.length).toBeGreaterThan(0);
+    expect(result.trace.steps.length).toBe(3);
+  });
 });

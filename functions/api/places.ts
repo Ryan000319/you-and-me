@@ -34,6 +34,13 @@ interface Place {
   openUntil: string;
   category: PlaceCategory;
   image: string;
+  cuisine?: string;
+  website?: string;
+  phone?: string;
+  openingHours?: string;
+  wikimediaCommons?: string;
+  photoSource?: 'osm' | 'wikimedia' | 'website' | 'aerial';
+  hasRealRating?: boolean;
   quote: string;
   specialties: string[];
   vibeTags: string[];
@@ -54,6 +61,10 @@ interface RawCandidate {
   address: string;
   openingHours?: string;
   description?: string;
+  website?: string;
+  phone?: string;
+  image?: string;
+  wikimediaCommons?: string;
   richness: number;
 }
 
@@ -63,17 +74,6 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
-};
-
-const FOOD_IMAGES: Record<PlaceCategory, string> = {
-  matcha: '/images/foods/matcha.jpg',
-  dessert: '/images/foods/matcha.jpg',
-  ramen: '/images/foods/ramen.jpg',
-  pasta: '/images/foods/pasta.jpg',
-  fusion: '/images/foods/pasta.jpg',
-  bistro: '/images/foods/bistro.jpg',
-  rooftop: '/images/foods/bistro.jpg',
-  brunch: '/images/foods/bistro.jpg',
 };
 
 const CATEGORY_CYCLE: PlaceCategory[] = [
@@ -177,100 +177,48 @@ function inferCategory(
   return CATEGORY_CYCLE[fallbackIndex % CATEGORY_CYCLE.length];
 }
 
-function buildSpecialties(
-  category: PlaceCategory,
-  cuisine: string,
-  cravingHint: string,
-): string[] {
-  const tokens = cuisine
+function buildSpecialties(cuisine: string): string[] {
+  if (!cuisine) return [];
+  return cuisine
     .split(/[,;_/]/)
     .map((s) => stripEmojis(s.trim()))
-    .filter((s) => s.length >= 3 && s.length <= 24);
-  const lead = tokens[0]
-    ? `${tokens[0].charAt(0).toUpperCase()}${tokens[0].slice(1)} House Signature`
-    : cravingHint
-      ? `${cravingHint.charAt(0).toUpperCase()}${cravingHint.slice(1)} Specialty`
-      : '';
-
-  switch (category) {
-    case 'matcha':
-      return [lead || 'Ceremonial Matcha Latte', 'Artisan Pour-Over', 'Seasonal Pastry'];
-    case 'dessert':
-      return [lead || 'Layered Fruit Parfait', 'Warm Butter Pastry', 'House Tea Pot'];
-    case 'ramen':
-      return [lead || 'Signature Slow-Simmered Bowl', 'Handmade Noodles', 'Crisp Sharing Plate'];
-    case 'pasta':
-      return [lead || 'Fresh Handmade Pasta', 'Warm Focaccia Starter', 'Classic Tiramisu'];
-    case 'fusion':
-      return [lead || 'Chef Sharing Plate', 'Aromatic Herb Main', 'Botanical Spritz'];
-    case 'rooftop':
-    case 'bistro':
-      return [lead || 'Evening Small Plates', 'Charred Grill Signature', 'Craft Mocktail'];
-    case 'brunch':
-    default:
-      return [lead || 'Artisan Brunch Plate', 'Brioche Tartine', 'Single-Origin Flat White'];
-  }
+    .filter((s) => s.length >= 2 && s.length <= 28)
+    .slice(0, 3)
+    .map((s) => `${s.charAt(0).toUpperCase()}${s.slice(1)}`);
 }
 
-function buildVibes(category: PlaceCategory): string[] {
-  switch (category) {
-    case 'matcha':
-    case 'dessert':
-      return ['Cozy cafe', 'Quiet booths', 'Afternoon date', 'Sweet stroll'];
-    case 'ramen':
-      return ['Comfort bowl', 'Cozy counter', 'Casual date', 'Warm broth'];
-    case 'pasta':
-    case 'fusion':
-      return ['Great to share', 'Warm lighting', 'Date night', 'Flavor-forward'];
-    case 'rooftop':
-    case 'bistro':
-      return ['Evening vibe', 'Intimate tables', 'Quiet talk', 'Date night'];
-    case 'brunch':
-    default:
-      return ['Sunlit room', 'Weekend hangout', 'Relaxed pace', 'Walk-in friendly'];
+function buildVibes(amenity: string, cuisine: string): string[] {
+  const tags: string[] = [];
+  if (amenity) {
+    const cleanAmenity = amenity.replace(/_/g, ' ');
+    tags.push(`${cleanAmenity.charAt(0).toUpperCase()}${cleanAmenity.slice(1)}`);
   }
+  if (cuisine) {
+    const firstCuisine = cuisine.split(/[,;_/]/)[0]?.trim();
+    if (firstCuisine) {
+      tags.push(`${firstCuisine.charAt(0).toUpperCase()}${firstCuisine.slice(1)}`);
+    }
+  }
+  return tags;
 }
 
 function buildQuote(
   name: string,
   neighborhood: string,
-  category: PlaceCategory,
+  amenity: string,
   cuisine: string,
 ): string {
-  const cuisinePart = cuisine
-    ? ` serving ${cuisine.split(/[,;_]/)[0].trim().toLowerCase()} plates`
-    : '';
-  switch (category) {
-    case 'matcha':
-    case 'dessert':
-      return `Local ${neighborhood} favorite${cuisinePart} known for unhurried seating and craft pours.`;
-    case 'ramen':
-      return `Comforting ${neighborhood} dining spot${cuisinePart} with warm bowls and relaxed energy.`;
-    case 'pasta':
-      return `Neighborhood ${neighborhood} table${cuisinePart} built for sharing plates and lingering conversation.`;
-    case 'fusion':
-      return `Well-loved ${neighborhood} spot${cuisinePart} with bold flavors ideal for splitting cravings.`;
-    case 'rooftop':
-    case 'bistro':
-      return `Atmospheric ${neighborhood} evening venue${cuisinePart} praised for cozy lighting and service.`;
-    case 'brunch':
-    default:
-      return `Bright ${neighborhood} café and dining room${cuisinePart} popular for daytime catchups.`;
+  const venueType = amenity ? amenity.replace(/_/g, ' ') : 'dining spot';
+  if (cuisine) {
+    return `${name} is a ${cuisine} ${venueType} located in ${neighborhood} (OpenStreetMap).`;
   }
+  return `${name} is a mapped ${venueType} in ${neighborhood} (OpenStreetMap).`;
 }
 
-function parseClosingHour(
-  openingHours: string | undefined,
-  category: PlaceCategory,
-): string {
-  if (openingHours) {
-    const match = openingHours.match(/-(\d{2}:\d{2})/);
-    if (match?.[1]) return match[1];
-  }
-  if (category === 'brunch') return '18:00';
-  if (category === 'matcha' || category === 'dessert') return '21:00';
-  if (category === 'rooftop') return '23:30';
-  return '22:30';
+function parseClosingHour(openingHours: string | undefined): string {
+  if (!openingHours) return '';
+  const match = openingHours.match(/-(\d{2}:\d{2})/);
+  return match?.[1] || '';
 }
 
 function buildSocialProofs(
@@ -278,40 +226,33 @@ function buildSocialProofs(
   neighborhood: string,
   lat: number,
   lng: number,
-  rating: number,
-  reviewCount: number,
-  specialty: string,
-  hash: number,
 ): Record<SocialSourceKey, SocialProof> {
-  const xhsSaves = 360 + (hash % 1800);
-  const tiktokViews = 28 + (hash % 175);
-  const igTags = 410 + (hash % 2100);
-  const qName = encodeURIComponent(`${name} ${neighborhood}`);
+  const qName = encodeURIComponent(`${name} ${neighborhood}`.trim());
 
   return {
     maps: {
-      label: `${rating} stars · ${reviewCount} reviews`,
-      snippet: `Verified OpenStreetMap venue in ${neighborhood} highlighted for ${specialty.toLowerCase()}.`,
-      url: `https://maps.google.com/?q=${encodeURIComponent(name)}+${lat},${lng}`,
+      label: 'Open in Google Maps',
+      snippet: `View photos, live hours, and guest reviews for ${name} on Google Maps.`,
+      url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}%20${lat},${lng}`,
     },
     xhs: {
-      label: `${(xhsSaves / 1000).toFixed(1)}k saves on XHS`,
-      snippet: `Bookmarked in ${neighborhood} food guides for atmosphere and sharing dishes.`,
+      label: 'Search Xiaohongshu',
+      snippet: `Search notes and photos for ${name} around ${neighborhood}.`,
       url: `https://www.xiaohongshu.com/search_result?keyword=${qName}`,
     },
     tiktok: {
-      label: `${tiktokViews}k views · Local reel`,
-      snippet: `Short local clips highlight ${specialty.toLowerCase()} around ${neighborhood}.`,
+      label: 'Search TikTok clips',
+      snippet: `Watch short food clips and walkthroughs for ${name}.`,
       url: `https://www.tiktok.com/search?q=${qName}`,
     },
     instagram: {
-      label: `${(igTags / 1000).toFixed(1)}k tags · Cozy light`,
-      snippet: `Inviting seating and tabletop presentation at ${name}.`,
+      label: 'Search Instagram',
+      snippet: `Browse photos and ambience tags for ${name}.`,
       url: `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(name)}`,
     },
     facebook: {
-      label: 'Facebook local pick',
-      snippet: `Mentioned in ${neighborhood} neighborhood food groups for reliable quality.`,
+      label: 'Search Facebook',
+      snippet: `Check community posts and local recommendations for ${name}.`,
       url: `https://www.facebook.com/search/top/?q=${qName}`,
     },
   };
@@ -437,7 +378,18 @@ async function queryNominatim(
         address: stripEmojis(street ? `${street}, ${subArea}, ${city}` : `${subArea}, ${city}`),
         openingHours: row.extratags?.opening_hours,
         description: row.extratags?.description,
-        richness: 5 + (row.extratags?.cuisine ? 3 : 0) + (row.extratags?.opening_hours ? 2 : 0),
+        website: row.extratags?.website || row.extratags?.['contact:website'],
+        phone: row.extratags?.phone || row.extratags?.['contact:phone'],
+        image:
+          row.extratags?.image && /^https:\/\//i.test(row.extratags.image)
+            ? row.extratags.image
+            : undefined,
+        wikimediaCommons: row.extratags?.wikimedia_commons,
+        richness:
+          5 +
+          (row.extratags?.cuisine ? 3 : 0) +
+          (row.extratags?.opening_hours ? 2 : 0) +
+          (row.extratags?.website || row.extratags?.image ? 2 : 0),
       });
     }
     return out;
@@ -621,7 +573,11 @@ async function queryOverpassMirrors(
         ),
         openingHours: tags.opening_hours,
         description: tags.description,
-        richness,
+        website: tags.website || tags['contact:website'],
+        phone: tags.phone || tags['contact:phone'],
+        image: tags.image && /^https:\/\//i.test(tags.image) ? tags.image : undefined,
+        wikimediaCommons: tags.wikimedia_commons,
+        richness: richness + (tags.website || tags['contact:website'] || tags.image ? 2 : 0),
       });
     }
     return out;
@@ -708,17 +664,11 @@ function deduplicateAndRank(
 
   return top.map(({ c, distKm }, idx) => {
     const category = inferCategory(c.name, c.cuisine, c.amenity, idx);
-    const hash = hashString(`${c.id}-${c.name}`);
-    const rating = Number((4.5 + (hash % 5) * 0.1).toFixed(1));
-    const reviewCount = 140 + (hash % 780);
-    const prices: Array<'$' | '$$' | '$$$'> = ['$', '$$', '$$', '$$$'];
-    const priceLevel =
-      category === 'rooftop' ? '$$$' : prices[hash % prices.length];
-    const matchScore = Math.min(98, Math.max(88, 97 - idx * 2));
-    const consensusCount = idx < 3 ? 5 : 4;
-    const specialties = buildSpecialties(category, c.cuisine, cravingTokens[0] || '');
+    const matchScore = Math.min(98, Math.max(82, 96 - idx * 2));
+    const specialties = buildSpecialties(c.cuisine);
     const spotLat = Number(c.lat.toFixed(6));
     const spotLng = Number(c.lng.toFixed(6));
+    const osmImage = c.image && /^https:\/\//i.test(c.image) ? c.image : '';
 
     return {
       id: c.id,
@@ -728,29 +678,32 @@ function deduplicateAndRank(
       address: c.address,
       lat: spotLat,
       lng: spotLng,
-      rating,
-      reviewCount,
-      priceLevel,
+      rating: 0,
+      reviewCount: 0,
+      priceLevel: '$$',
       walkMins: Math.min(35, estimateWalkMins(distKm)),
-      openUntil: parseClosingHour(c.openingHours, category),
+      openUntil: parseClosingHour(c.openingHours),
       category,
-      image: FOOD_IMAGES[category],
+      image: osmImage,
+      cuisine: c.cuisine || undefined,
+      website: c.website,
+      phone: c.phone,
+      openingHours: c.openingHours,
+      wikimediaCommons: c.wikimediaCommons,
+      photoSource: osmImage ? 'osm' : 'aerial',
+      hasRealRating: false,
       quote: c.description
         ? stripEmojis(c.description).slice(0, 140)
-        : buildQuote(c.name, c.neighborhood, category, c.cuisine),
+        : buildQuote(c.name, c.neighborhood, c.amenity, c.cuisine),
       specialties,
-      vibeTags: buildVibes(category),
+      vibeTags: buildVibes(c.amenity, c.cuisine),
       matchScore,
-      consensusCount,
+      consensusCount: 1,
       socialProofs: buildSocialProofs(
         c.name,
         c.neighborhood,
         spotLat,
         spotLng,
-        rating,
-        reviewCount,
-        specialties[0],
-        hash,
       ),
     };
   });
@@ -766,7 +719,7 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const lng = Number(url.searchParams.get('lng'));
   const q = stripEmojis(url.searchParams.get('q') || '').slice(0, 80);
   const area = stripEmojis(url.searchParams.get('area') || '').slice(0, 80);
-  const rawLimit = Number(url.searchParams.get('limit') || '8');
+  const rawLimit = Number(url.searchParams.get('limit') || '12');
   const limit = Math.max(1, Math.min(12, Number.isFinite(rawLimit) ? rawLimit : 8));
 
   if (

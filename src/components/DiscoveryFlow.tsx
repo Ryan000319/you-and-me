@@ -43,10 +43,7 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({ trace, isLive = fa
     if (isLive) setExpanded(true);
   }, [isLive]);
 
-  const appStepsCount = trace.steps.filter(
-    (s) => s.source !== 'parser' && s.source !== 'consensus'
-  ).length;
-  const seconds = (Math.max(trace.durationMs, 400) / 1000).toFixed(1);
+  const seconds = (Math.max(trace.durationMs, 300) / 1000).toFixed(1);
   const allDone = !isLive && trace.steps.every((s) => s.status === 'done');
 
   return (
@@ -61,8 +58,8 @@ export const DiscoveryFlow: React.FC<DiscoveryFlowProps> = ({ trace, isLive = fa
           <span className={`discovery-pulse${allDone ? ' is-done' : ''}`} aria-hidden="true" />
           <span className="tabular">
             {isLive
-              ? `Scanning ${appStepsCount} connected ${appStepsCount === 1 ? 'app' : 'apps'}...`
-              : `Explored ${appStepsCount} ${appStepsCount === 1 ? 'app' : 'apps'} · ${trace.totalSignals} signals · ${seconds}s`}
+              ? 'Finding spots & answering...'
+              : `${trace.consensusSummary || `Found ${trace.totalSignals} spots`} · ${seconds}s`}
           </span>
         </span>
         {expanded ? (

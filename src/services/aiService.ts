@@ -42,11 +42,13 @@ export interface ActiveLocationContext {
 export interface ExtendedDiscoveryQueryParams extends DiscoveryQueryParams {
   activeLocation?: ActiveLocationContext;
   availablePlaces?: Place[];
+  selectedPlace?: Place;
   excludePlaceIds?: string[];
 }
 
 export interface ExtendedDiscoveryQueryResult extends DiscoveryQueryResult {
   resolvedLocation?: ActiveLocationContext;
+  followUpQuestions?: string[];
   isError?: boolean;
 }
 
@@ -179,17 +181,6 @@ const ALL_SOCIAL_SOURCES: SocialSourceKey[] = [
   'instagram',
   'facebook',
 ];
-
-const CATEGORY_IMAGE_MAP: Record<PlaceCategory, string> = {
-  matcha: '/images/foods/matcha.jpg',
-  dessert: '/images/foods/matcha.jpg',
-  ramen: '/images/foods/ramen.jpg',
-  pasta: '/images/foods/pasta.jpg',
-  fusion: '/images/foods/pasta.jpg',
-  bistro: '/images/foods/bistro.jpg',
-  rooftop: '/images/foods/bistro.jpg',
-  brunch: '/images/foods/bistro.jpg',
-};
 
 const CRAVING_PATTERNS: Array<{ keyword: string; regex: RegExp }> = [
   { keyword: 'dim sum', regex: /\bdim\s*sum\b/i },
@@ -686,11 +677,12 @@ function extractParsedTags(
 }
 
 function buildInitialSteps(
-  enabledSources: SocialSourceKey[],
+  _enabledSources: SocialSourceKey[],
   pastedMatch: PastedUrlMatch | null,
   providerLabel: string,
   areaLabel?: string,
   cravingKeyword?: string,
+  isRealAi = false,
 ): DiscoveryStep[] {
   const shortArea = areaLabel ? areaLabel.split(',')[0].trim() : '';
   const cravingPart = cravingKeyword ? `"${cravingKeyword}"` : 'dining spots';
@@ -701,45 +693,45 @@ function buildInitialSteps(
       status: 'scanning',
       headline: pastedMatch
         ? `Reading ${pastedMatch.platformName} link & intent`
-        : `Parsing cravings via ${providerLabel}`,
+        : 'Understood your request',
       detail: pastedMatch
-        ? `Extracting venue clues from ${pastedMatch.platformName} link and matching coordinates`
+        ? `Extracting venue clues from your ${pastedMatch.platformName} link`
         : shortArea
-          ? `Searching ${cravingPart} around ${shortArea}`
-          : `Identifying ${cravingPart}, mood, budget, and midpoint`,
+          ? `Looking for ${cravingPart} near ${shortArea}`
+          : `Identifying ${cravingPart}, mood, budget, and location`,
       countLabel: 'Reading',
+    },
+    {
+      id: 'step-osm',
+      source: 'maps',
+      status: 'pending',
+      headline: 'Searched OpenStreetMap venues',
+      detail: shortArea
+        ? `Finding real mapped places around ${shortArea}`
+        : 'Finding real mapped places nearby',
+      countLabel: 'Waiting',
     },
   ];
 
-  const activeSources: SocialSourceKey[] =
-    enabledSources.length > 0 ? enabledSources : ['maps'];
-
-  for (const source of activeSources) {
-    const meta = SOCIAL_SOURCE_META[source];
-    const isPastedSource = pastedMatch?.source === source;
+  if (isRealAi) {
     steps.push({
-      id: `step-${source}`,
-      source,
+      id: 'step-consensus',
+      source: 'consensus',
       status: 'pending',
-      headline: isPastedSource
-        ? `Extracting pinned spot from ${meta.name}`
-        : `Checking ${meta.name}`,
-      detail: isPastedSource
-        ? `Inspecting pasted ${meta.name} post metadata & venue tags`
-        : meta.subtitle,
+      headline: `Asking ${providerLabel}`,
+      detail: 'Selecting the best recommendations and detailed tips for you',
       countLabel: 'Queued',
-      url: isPastedSource ? pastedMatch.url : undefined,
+    });
+  } else {
+    steps.push({
+      id: 'step-consensus',
+      source: 'consensus',
+      status: 'pending',
+      headline: 'Preparing map pins & lookup links',
+      detail: 'Ranking local matches and attaching 1-tap lookup links',
+      countLabel: 'Queued',
     });
   }
-
-  steps.push({
-    id: 'step-consensus',
-    source: 'consensus',
-    status: 'pending',
-    headline: 'Cross-referencing consensus ranking',
-    detail: `Weighing agreement across ${activeSources.length} connected ${activeSources.length === 1 ? 'app' : 'apps'}`,
-    countLabel: 'Waiting',
-  });
 
   return steps;
 }
@@ -963,7 +955,8 @@ function rankPlacesForQuery(
 
   scored.sort((a, b) => b.score - a.score);
 
-  let selected = scored.slice(0, 3).map((item) => item.place);
+  const pickTarget = Math.min(5, scored.length);
+  let selected = scored.slice(0, pickTarget).map((item) => item.place);
 
   // Rotate Surprise Us or refresh queries across remaining fresh items
   if ((isSurprise || (isRefreshIntent && !cravingKeyword)) && workingPool.length >= 3) {
@@ -971,7 +964,7 @@ function rankPlacesForQuery(
     surpriseCursor += 1;
     const rotated: Place[] = [];
     const offset = cursor % workingPool.length;
-    for (let i = 0; i < Math.min(3, workingPool.length); i += 1) {
+    for (let i = 0; i < Math.min(5, workingPool.length); i += 1) {
       rotated.push(scored[(offset + i) % scored.length].place);
     }
     selected = rotated;
@@ -1025,84 +1018,54 @@ function rankPlacesForQuery(
   return { ranked: finalized, mode };
 }
 
-function buildStepCompletionDetail(
-  source: SocialSourceKey,
-  topPlace: Place,
-  allPlaces: Place[],
-  pastedMatch: PastedUrlMatch | null,
-): {
-  headline: string;
-  detail: string;
-  countLabel: string;
-  signalCount: number;
-  url?: string;
-} {
-  const proof = topPlace.socialProofs[source];
-  const isPastedSource = pastedMatch?.source === source;
+function buildHonestSocialProofs(
+  name: string,
+  neighborhood: string,
+  lat: number,
+  lng: number,
+  pastedMatch?: PastedUrlMatch | null,
+  groundingUri?: string,
+): Record<SocialSourceKey, SocialProof> {
+  const qName = encodeURIComponent(`${name} ${neighborhood}`.trim());
+  const out: Record<SocialSourceKey, SocialProof> = {
+    maps: {
+      label: 'Open in Google Maps',
+      snippet: `View photos, live hours, and guest reviews for ${name} on Google Maps.`,
+      url: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}%20${lat},${lng}`,
+    },
+    xhs: {
+      label: 'Search Xiaohongshu',
+      snippet: `Search notes and photos for ${name} around ${neighborhood}.`,
+      url: `https://www.xiaohongshu.com/search_result?keyword=${qName}`,
+    },
+    tiktok: {
+      label: 'Search TikTok clips',
+      snippet: `Watch short food clips and walkthroughs for ${name}.`,
+      url: `https://www.tiktok.com/search?q=${qName}`,
+    },
+    instagram: {
+      label: 'Search Instagram',
+      snippet: `Browse photos and ambience tags for ${name}.`,
+      url: `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(name)}`,
+    },
+    facebook: {
+      label: 'Search Facebook',
+      snippet: `Check community posts and local recommendations for ${name}.`,
+      url: `https://www.facebook.com/search/top/?q=${qName}`,
+    },
+  };
 
-  if (isPastedSource && pastedMatch) {
-    const titleSnippet = pastedMatch.resolvedTitle
-      ? `Post "${pastedMatch.resolvedTitle.slice(0, 64)}" -> matched "${topPlace.name}" (${topPlace.neighborhood})`
-      : `Matched "${topPlace.name}" (${topPlace.neighborhood}) and verified coordinates on map`;
-    return {
-      headline: `Pinned spot from ${pastedMatch.platformName} link`,
-      detail: titleSnippet,
-      countLabel: '1 pin',
-      signalCount: 11,
+  if (pastedMatch) {
+    out[pastedMatch.source] = {
+      label: `Pinned from your ${pastedMatch.platformName} link`,
+      snippet: `Matched directly from your shared ${pastedMatch.platformName} post.`,
       url: pastedMatch.url,
     };
   }
-
-  switch (source) {
-    case 'maps':
-      return {
-        headline: 'OpenStreetMap & Maps locations verified',
-        detail: `${topPlace.name} (${topPlace.neighborhood}, ${topPlace.walkMins} min walk) + ${Math.max(1, allPlaces.length - 1)} nearby`,
-        countLabel: `${allPlaces.length + 6} spots`,
-        signalCount: 14,
-        url: proof?.url || `https://maps.google.com/?q=${topPlace.lat},${topPlace.lng}`,
-      };
-    case 'xhs':
-      return {
-        headline: 'Xiaohongshu saved guides matched',
-        detail:
-          proof?.snippet ||
-          `High couple-save density for ${topPlace.name} in ${topPlace.neighborhood}`,
-        countLabel: `${9 + allPlaces.length} notes`,
-        signalCount: 11,
-        url: proof?.url || 'https://www.xiaohongshu.com/',
-      };
-    case 'tiktok':
-      return {
-        headline: 'TikTok signature dish reels scanned',
-        detail:
-          proof?.snippet ||
-          `Trending dish pours and short queue tips for ${topPlace.name}`,
-        countLabel: `${6 + allPlaces.length} reels`,
-        signalCount: 9,
-        url: proof?.url || 'https://www.tiktok.com/',
-      };
-    case 'instagram':
-      return {
-        headline: 'Instagram lighting & seating checked',
-        detail:
-          proof?.snippet ||
-          `Verified cozy tables and warm ambience at ${topPlace.name}`,
-        countLabel: `${7 + allPlaces.length} posts`,
-        signalCount: 8,
-        url: proof?.url || 'https://www.instagram.com/',
-      };
-    case 'facebook':
-      return {
-        headline: 'Facebook neighborhood groups scanned',
-        detail:
-          proof?.snippet ||
-          `Longtime local dining recommendations in ${topPlace.neighborhood}`,
-        countLabel: `${4 + allPlaces.length} threads`,
-        signalCount: 6,
-        url: proof?.url || 'https://www.facebook.com/',
-      };
+  if (groundingUri && out.maps) {
+    out.maps.url = groundingUri;
   }
+  return out;
 }
 
 function buildInstantReply(
@@ -1227,17 +1190,15 @@ interface LlmDiscoveryPayload {
   replyText?: string;
   suggestedTitle?: string;
   parsedTags?: string[];
+  followUpQuestions?: string[];
   places?: LlmPlacePayload[];
 }
 
 function buildSystemInstruction(
-  enabledSources: SocialSourceKey[],
+  _enabledSources: SocialSourceKey[],
   settings: AppSettings,
   activeLocation?: ActiveLocationContext,
 ): string {
-  const activeApps = enabledSources
-    .map((key) => SOCIAL_SOURCE_META[key].name)
-    .join(', ');
   const dietary = settings.dietaryNotes?.trim()
     ? `Dietary notes: ${settings.dietaryNotes.trim()}.`
     : '';
@@ -1245,44 +1206,43 @@ function buildSystemInstruction(
     ? `Preferred max budget: ${settings.maxBudget}.`
     : '';
   const areaLine = activeLocation
-    ? `Default search area unless the user explicitly names another city: ${activeLocation.label} (${activeLocation.city}, lat ${activeLocation.lat}, lng ${activeLocation.lng}).`
-    : 'If the user does not name a city, default to Tokyo (Nakameguro / Daikanyama / Ebisu).';
+    ? `Default area unless the user names another city: ${activeLocation.label} (${activeLocation.city}, lat ${activeLocation.lat}, lng ${activeLocation.lng}).`
+    : 'Ask clearly or infer the city from the user request.';
 
   return [
-    'You are You & Me Concierge, a warm, boutique dining discovery assistant for couples and best friends.',
+    'You are You & Me Concierge, an expert, honest dining and date-planning guide.',
     'Do not use emojis anywhere in your response.',
-    `Active discovery sources to cross-reference: ${activeApps || 'Google Maps'}.`,
+    'Never fabricate fake social media view counts, save counts, or made-up star ratings.',
     dietary,
     budget,
     areaLine,
-    'Return your answer as a single valid JSON object (optionally wrapped in a ```json code block) matching this exact schema:',
+    'Support BOTH modes naturally:',
+    '1. DISCOVERY MODE (when user asks for food/cafe/date recommendations): recommend 4 to 6 real dining places matching their exact request, dietary needs, mood, and budget.',
+    '2. Q&A / FOLLOW-UP MODE (when user asks about a specific place already on the map, asks what to order, hours, parking, atmosphere, or comparisons): give a rich, specific, multi-sentence answer covering signature dishes, price expectations, seating/vibe, and practical tips. You may return "places": [] when purely answering a question about existing map spots.',
+    'Always return a single valid JSON object matching this exact schema:',
     '{',
-    '  "replyText": "2-3 warm, specific sentences recommending the top 2-3 real venues with signature dishes.",',
+    '  "replyText": "Helpful, detailed response answering the request or explaining your 4-6 picks.",',
     '  "suggestedTitle": "Short 3-5 word thread title",',
-    '  "parsedTags": ["tag1", "tag2", "tag3", "tag4"],',
+    '  "parsedTags": ["tag1", "tag2", "tag3"],',
+    '  "followUpQuestions": ["Short follow-up question 1", "Short follow-up question 2"],',
     '  "places": [',
     '    {',
     '      "name": "Real Restaurant or Cafe Name",',
     '      "neighborhood": "Neighborhood",',
     '      "city": "City",',
-    '      "address": "Street address",',
-    '      "lat": 35.6458,',
-    '      "lng": 139.6976,',
-    '      "rating": 4.8,',
-    '      "reviewCount": 420,',
+    '      "address": "Street address if known",',
+    '      "lat": 4.5991,',
+    '      "lng": 101.0739,',
     '      "priceLevel": "$$",',
     '      "walkMins": 8,',
-    '      "openUntil": "22:30",',
+    '      "openUntil": "22:00",',
     '      "category": "matcha|ramen|pasta|bistro|dessert|rooftop|brunch|fusion",',
-    '      "quote": "One evocative sentence describing the vibe and signature dish.",',
-    '      "specialties": ["Dish 1", "Dish 2", "Dish 3"],',
-    '      "vibeTags": ["Tag 1", "Tag 2", "Tag 3"],',
-    '      "matchScore": 96,',
-    '      "socialSnippets": { "maps": "...", "xhs": "...", "tiktok": "...", "instagram": "...", "facebook": "..." }',
+    '      "quote": "Concise explanation of the vibe, dishes, and why it fits this user request.",',
+    '      "specialties": ["Popular dish 1", "Popular dish 2", "Popular dish 3"],',
+    '      "vibeTags": ["Tag 1", "Tag 2", "Tag 3"]',
     '    }',
     '  ]',
     '}',
-    'Provide 2 to 3 real places with accurate latitude and longitude matching the requested city.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -1296,6 +1256,7 @@ function buildUserPrompt(
   activeLocation?: ActiveLocationContext,
   excludePlaceNames?: string[],
   nearbySpotHints?: string[],
+  selectedPlace?: Place,
 ): string {
   const lines: string[] = [];
   if (activeLocation) {
@@ -1303,19 +1264,24 @@ function buildUserPrompt(
       `Current map location: ${activeLocation.label}, ${activeLocation.city} (${activeLocation.lat}, ${activeLocation.lng})`,
     );
   }
+  if (selectedPlace) {
+    lines.push(
+      `Currently selected place on map: ${selectedPlace.name} (${selectedPlace.address || selectedPlace.neighborhood}${selectedPlace.cuisine ? `, cuisine: ${selectedPlace.cuisine}` : ''}${selectedPlace.openingHours ? `, hours: ${selectedPlace.openingHours}` : ''})`,
+    );
+  }
   if (nearbySpotHints && nearbySpotHints.length > 0) {
     lines.push(
-      `Nearby verified map spots in this area (you may pick from these or recommend other real local venues): ${nearbySpotHints.slice(0, 6).join(', ')}`,
+      `Mapped OpenStreetMap venues in this area (you can recommend from these or add other real local venues you know): ${nearbySpotHints.slice(0, 8).join('; ')}`,
     );
   }
   if (excludePlaceNames && excludePlaceNames.length > 0) {
     lines.push(
-      `Already suggested earlier (prefer DIFFERENT venues): ${excludePlaceNames.slice(0, 6).join(', ')}`,
+      `Already shown earlier in this chat (if recommending new places, pick DIFFERENT ones): ${excludePlaceNames.slice(0, 8).join(', ')}`,
     );
   }
   if (history && history.length > 0) {
-    const recent = history.slice(-4);
-    lines.push('Recent conversation context:');
+    const recent = history.slice(-6);
+    lines.push('Recent conversation:');
     for (const msg of recent) {
       lines.push(`- ${msg.senderName}: ${msg.text}`);
     }
@@ -1330,12 +1296,12 @@ function buildUserPrompt(
 
   if (pastedMatch) {
     lines.push(
-      `The user pasted this ${pastedMatch.platformName} link to identify and pin: ${pastedMatch.url}${pastedMatch.resolvedTitle ? ` (Title: ${pastedMatch.resolvedTitle})` : ''}`,
+      `The user shared this ${pastedMatch.platformName} link: ${pastedMatch.url}${pastedMatch.resolvedTitle ? ` (Title: ${pastedMatch.resolvedTitle})` : ''}`,
     );
   }
 
   if (prompt.trim()) {
-    lines.push(`Request: ${prompt.trim()}`);
+    lines.push(`User request: ${prompt.trim()}`);
   }
 
   return lines.join('\n');
@@ -1407,28 +1373,38 @@ interface NormalizedLlmPlaceEntry {
 
 function normalizeLlmPlaces(
   rawPlaces: LlmPlacePayload[] | undefined,
-  enabledSources: SocialSourceKey[],
+  _enabledSources: SocialSourceKey[],
   groundingUrls: Array<{ title: string; uri: string }>,
   pastedMatch: PastedUrlMatch | null,
   midpoint?: MidpointInfo,
   activeLocation?: ActiveLocationContext,
+  knownOsmPool?: Place[],
 ): NormalizedLlmPlaceEntry[] {
   if (!Array.isArray(rawPlaces) || rawPlaces.length === 0) return [];
 
   const baseCenter = activeLocation ?? midpoint ?? DEFAULT_MIDPOINT;
   const defaultNeighborhood = activeLocation
     ? activeLocation.label.split(',')[0].trim()
-    : 'Nakameguro';
-  const defaultCity = activeLocation?.city || 'Tokyo';
+    : 'Nearby';
+  const defaultCity = activeLocation?.city || '';
 
-  const activeCount = Math.max(1, enabledSources.length);
+  const osmByNormName = new Map<string, Place>();
+  for (const osm of knownOsmPool ?? []) {
+    const norm = osm.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (norm) osmByNormName.set(norm, osm);
+  }
+
   const entries: NormalizedLlmPlaceEntry[] = [];
 
-  for (let i = 0; i < Math.min(rawPlaces.length, 4); i += 1) {
+  for (let i = 0; i < Math.min(rawPlaces.length, 6); i += 1) {
     const raw = rawPlaces[i];
     if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) continue;
 
-    const category = normalizeCategory(raw.category);
+    const name = stripEmojis(raw.name);
+    const normKey = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const osmMatch = osmByNormName.get(normKey);
+
+    const category = normalizeCategory(raw.category || osmMatch?.category);
     const hasLat =
       typeof raw.lat === 'number' &&
       Number.isFinite(raw.lat) &&
@@ -1439,71 +1415,56 @@ function normalizeLlmPlaces(
       Number.isFinite(raw.lng) &&
       Math.abs(raw.lng) <= 180 &&
       raw.lng !== 0;
-    const hadRealCoords = hasLat && hasLng;
 
-    const lat = hadRealCoords
-      ? (raw.lat as number)
-      : baseCenter.lat + (i - 1) * 0.0022;
-    const lng = hadRealCoords
-      ? (raw.lng as number)
-      : baseCenter.lng + (i - 1) * 0.0025;
+    const lat = osmMatch
+      ? osmMatch.lat
+      : hasLat
+        ? (raw.lat as number)
+        : baseCenter.lat + (i - 2) * 0.0022;
+    const lng = osmMatch
+      ? osmMatch.lng
+      : hasLng
+        ? (raw.lng as number)
+        : baseCenter.lng + (i - 2) * 0.0025;
+    const hadRealCoords = Boolean(osmMatch) || (hasLat && hasLng);
 
-    const name = stripEmojis(raw.name);
     const idSlug = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 32);
-    const id = `live-${idSlug || 'spot'}-${i + 1}`;
-    const rating =
-      typeof raw.rating === 'number' && raw.rating >= 3 && raw.rating <= 5
-        ? Number(raw.rating.toFixed(1))
-        : 4.7;
+    const id = osmMatch?.id || `ai-${idSlug || 'spot'}-${i + 1}`;
+    const hasExplicitRating =
+      typeof raw.rating === 'number' && raw.rating >= 3 && raw.rating <= 5;
+    const rating = hasExplicitRating ? Number(raw.rating!.toFixed(1)) : 0;
     const reviewCount =
       typeof raw.reviewCount === 'number' && raw.reviewCount > 0
         ? Math.round(raw.reviewCount)
-        : 320 + i * 95;
-    const matchScore =
-      typeof raw.matchScore === 'number' && raw.matchScore >= 70 && raw.matchScore <= 99
-        ? Math.round(raw.matchScore)
-        : Math.max(89, 97 - i * 3);
+        : 0;
+    const matchScore = Math.max(84, 97 - i * 2);
 
     const groundingHit = groundingUrls[i];
-    const socialProofs = {} as Record<SocialSourceKey, SocialProof>;
-    for (const source of ALL_SOCIAL_SOURCES) {
-      const customSnippet = raw.socialSnippets?.[source];
-      const isPasted = pastedMatch && pastedMatch.source === source && i === 0;
-      socialProofs[source] = {
-        label: isPasted
-          ? `Pinned from your ${pastedMatch.platformName} link`
-          : source === 'maps'
-            ? `${rating} stars · ${reviewCount} reviews`
-            : `${SOCIAL_SOURCE_META[source].shortName} verified`,
-        snippet: stripEmojis(
-          customSnippet ||
-            (isPasted
-              ? `Matched directly from your ${pastedMatch.platformName} link.`
-              : `Highlighted on ${SOCIAL_SOURCE_META[source].name} for ${name}.`),
-        ),
-        url: isPasted
-          ? pastedMatch.url
-          : source === 'maps'
-            ? `https://maps.google.com/?q=${encodeURIComponent(name)}+${lat},${lng}`
-            : groundingHit?.uri,
-      };
-    }
+    const neighborhood = stripEmojis(
+      raw.neighborhood || osmMatch?.neighborhood || defaultNeighborhood,
+    );
+    const city = stripEmojis(raw.city || osmMatch?.city || defaultCity);
+    const socialProofs = buildHonestSocialProofs(
+      name,
+      neighborhood,
+      lat,
+      lng,
+      i === 0 ? pastedMatch : null,
+      groundingHit?.uri,
+    );
 
     const walkMins =
       typeof raw.walkMins === 'number' && raw.walkMins > 0
         ? Math.round(raw.walkMins)
         : midpoint
-          ? Math.min(30, estimateWalkMins(haversineDistanceKm(midpoint, { lat, lng })))
+          ? Math.min(35, estimateWalkMins(haversineDistanceKm(midpoint, { lat, lng })))
           : activeLocation
-            ? Math.min(30, estimateWalkMins(haversineDistanceKm(activeLocation, { lat, lng })))
+            ? Math.min(35, estimateWalkMins(haversineDistanceKm(activeLocation, { lat, lng })))
             : 8 + i * 2;
-
-    const neighborhood = stripEmojis(raw.neighborhood || defaultNeighborhood);
-    const city = stripEmojis(raw.city || defaultCity);
 
     entries.push({
       hadRealCoords,
@@ -1512,30 +1473,38 @@ function normalizeLlmPlaces(
         name,
         neighborhood,
         city,
-        address: stripEmojis(raw.address || `${neighborhood}, ${city}`),
+        address: stripEmojis(osmMatch?.address || raw.address || `${neighborhood}${city ? `, ${city}` : ''}`),
         lat,
         lng,
         rating,
         reviewCount,
+        hasRealRating: hasExplicitRating,
         priceLevel: normalizePriceLevel(raw.priceLevel),
         walkMins,
-        openUntil: stripEmojis(raw.openUntil || '22:30'),
+        openUntil: stripEmojis(raw.openUntil || osmMatch?.openUntil || ''),
         category,
-        image: CATEGORY_IMAGE_MAP[category] || '/images/foods/bistro.jpg',
+        image: osmMatch?.image || '',
+        cuisine: osmMatch?.cuisine || (Array.isArray(raw.specialties) && raw.specialties[0] ? undefined : undefined),
+        website: osmMatch?.website,
+        phone: osmMatch?.phone,
+        openingHours: osmMatch?.openingHours,
+        wikimediaCommons: osmMatch?.wikimediaCommons,
+        photoSource: osmMatch?.image ? 'osm' : 'aerial',
         quote: stripEmojis(
           raw.quote ||
-            `Hand-picked ${category} spot loved for cozy tables and memorable dishes.`,
+            osmMatch?.quote ||
+            `${name} in ${neighborhood}.`,
         ),
         specialties:
           Array.isArray(raw.specialties) && raw.specialties.length > 0
-            ? raw.specialties.slice(0, 3).map((s) => stripEmojis(String(s)))
-            : ['Chef Signature Plate', 'House Pairing', 'Seasonal Dessert'],
+            ? raw.specialties.slice(0, 4).map((s) => stripEmojis(String(s)))
+            : osmMatch?.specialties || [],
         vibeTags:
           Array.isArray(raw.vibeTags) && raw.vibeTags.length > 0
             ? raw.vibeTags.slice(0, 4).map((t) => stripEmojis(String(t)))
-            : ['Cozy seating', 'Date friendly', 'High consensus'],
+            : osmMatch?.vibeTags || [],
         matchScore,
-        consensusCount: Math.min(activeCount, Math.max(1, activeCount - (i > 1 ? 1 : 0))),
+        consensusCount: 1,
         socialProofs,
       },
     });
@@ -1608,24 +1577,28 @@ async function callGeminiWithGrounding(
   model: string,
   systemInstruction: string,
   userPrompt: string,
-  timeoutMs = 20000,
+  timeoutMs = 35000,
 ): Promise<ProviderCallResult> {
   const requestedModel = model || 'gemini-3.5-flash-lite';
   const cleanKey = apiKey.trim();
   const buildEndpoint = (targetModel: string) =>
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
 
-  const requestBody = JSON.stringify({
-    systemInstruction: {
-      parts: [{ text: systemInstruction }],
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: userPrompt }],
+  const buildRequestBody = (useJsonMime: boolean) =>
+    JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemInstruction }],
       },
-    ],
-  });
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: userPrompt }],
+        },
+      ],
+      ...(useJsonMime
+        ? { generationConfig: { responseMimeType: 'application/json' } }
+        : {}),
+    });
 
   const headers = {
     'Content-Type': 'application/json',
@@ -1635,15 +1608,23 @@ async function callGeminiWithGrounding(
   let response = await fetchWithTimeout(buildEndpoint(requestedModel), timeoutMs, {
     method: 'POST',
     headers,
-    body: requestBody,
+    body: buildRequestBody(true),
   });
+
+  if (response.status === 400) {
+    response = await fetchWithTimeout(buildEndpoint(requestedModel), timeoutMs, {
+      method: 'POST',
+      headers,
+      body: buildRequestBody(false),
+    });
+  }
 
   // If the selected model ID is retired/not found (e.g. gemini-2.5-flash), retry cleanly on gemini-3.5-flash-lite.
   if (response.status === 404 && requestedModel !== 'gemini-3.5-flash-lite') {
     response = await fetchWithTimeout(buildEndpoint('gemini-3.5-flash-lite'), timeoutMs, {
       method: 'POST',
       headers,
-      body: requestBody,
+      body: buildRequestBody(true),
     });
   }
 
@@ -2159,7 +2140,6 @@ export async function testProviderConnection(
             },
             body: JSON.stringify({
               contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
-              generationConfig: { maxOutputTokens: 64 },
             }),
           },
         );
@@ -2307,6 +2287,7 @@ export async function runDiscoveryQuery(
     history,
     knownPlaces,
     availablePlaces,
+    selectedPlace,
     activeLocation,
     excludePlaceIds,
     onTraceUpdate,
@@ -2331,6 +2312,7 @@ export async function runDiscoveryQuery(
 
   const provider = settings.activeProvider;
   const providerMeta = PROVIDER_META[provider] || PROVIDER_META.demo;
+  const isRealProvider = provider !== 'demo';
 
   const cravingKeyword = extractCravingKeyword(prompt, cravingMixer);
   const isRefreshIntent =
@@ -2355,9 +2337,10 @@ export async function runDiscoveryQuery(
       providerMeta.shortLabel,
       effectiveLocation?.label,
       cravingKeyword,
+      isRealProvider,
     ),
     durationMs: 0,
-    consensusSummary: 'Scanning your connected apps...',
+    consensusSummary: 'Searching local venues...',
     totalSignals: 0,
   };
 
@@ -2458,9 +2441,7 @@ export async function runDiscoveryQuery(
     }
   }
 
-  // 2. For Live Map Search (`demo`), run craving-aware live OSM search around activeLocation
-  //    whenever the user specifies a craving or asks for something different/more!
-  const isRealProvider = provider !== 'demo';
+  // 2. Fetch fresh OpenStreetMap venues around activeLocation whenever useful
   const hasCredentials = isProviderConfigured(provider, settings);
 
   if (!isRealProvider || (provider === 'gemini' && hasCredentials)) {
@@ -2474,24 +2455,40 @@ export async function runDiscoveryQuery(
     const isFarFromSeed =
       haversineDistanceKm(searchCenter, DEFAULT_MIDPOINT) > 3.5;
 
-    if (cravingKeyword || (isRefreshIntent && nonExcludedCount < 3) || isFarFromSeed) {
+    if (cravingKeyword || (isRefreshIntent && nonExcludedCount < 5) || isFarFromSeed || placePool.length === 0) {
       const fetchCraving =
         cravingKeyword ||
         (isRefreshIntent
           ? VARIATION_EXPLORE_CYCLE[surpriseCursor % VARIATION_EXPLORE_CYCLE.length]
           : '');
-      if (fetchCraving) {
-        const liveMatches = await fetchNearbyDiningPlaces(
-          searchCenter.lat,
-          searchCenter.lng,
-          searchCenter.label,
-          fetchCraving,
-        );
-        if (liveMatches.length > 0) {
-          placePool = mergeUniquePlaces(liveMatches, placePool);
-        }
+      const liveMatches = await fetchNearbyDiningPlaces(
+        searchCenter.lat,
+        searchCenter.lng,
+        searchCenter.label,
+        fetchCraving || undefined,
+      );
+      if (liveMatches.length > 0) {
+        placePool = mergeUniquePlaces(liveMatches, placePool);
       }
     }
+  }
+
+  // Mark OpenStreetMap search step complete honestly
+  const osmStep = trace.steps[1];
+  if (osmStep) {
+    osmStep.status = 'done';
+    const localCount = placePool.length;
+    const areaText = effectiveLocation?.label || 'your area';
+    osmStep.detail =
+      localCount > 0
+        ? `Found ${localCount} real mapped places near ${areaText}`
+        : `No OSM tags matched directly — using area coordinates near ${areaText}`;
+    osmStep.countLabel = `${localCount} spots`;
+    if (effectiveLocation) {
+      osmStep.url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cravingKeyword ? `${cravingKeyword} near ${areaText}` : areaText)}`;
+    }
+    trace.durationMs = Date.now() - startedAt;
+    emitTrace(trace, onTraceUpdate);
   }
 
   // 3. Resolve couple midpoint if locations were provided in Craving Mixer or area changed
@@ -2564,8 +2561,8 @@ export async function runDiscoveryQuery(
       .map((p) => p.name);
     const nearbyHints = placePool
       .filter((p) => !excludedSet.has(p.id))
-      .slice(0, 6)
-      .map((p) => `${p.name} (${p.neighborhood})`);
+      .slice(0, 8)
+      .map((p) => `${p.name} (${p.neighborhood}${p.cuisine ? `, ${p.cuisine}` : ''})`);
     const systemInstruction = buildSystemInstruction(
       effectiveSources,
       settings,
@@ -2579,13 +2576,16 @@ export async function runDiscoveryQuery(
       effectiveLocation,
       excludeNames,
       nearbyHints,
+      selectedPlace,
     );
     const model = settings.providerModels[provider] || providerMeta.defaultModel;
     const apiKey = settings.providerKeys[provider] || '';
 
-    if (trace.steps[1]) {
-      trace.steps[1].status = 'scanning';
-      trace.steps[1].countLabel = 'Live...';
+    const aiStep = trace.steps[trace.steps.length - 1];
+    if (aiStep) {
+      aiStep.status = 'scanning';
+      aiStep.headline = `Asking ${providerMeta.shortLabel} (${model})`;
+      aiStep.countLabel = 'Thinking...';
       emitTrace(trace, onTraceUpdate);
     }
 
@@ -2649,6 +2649,7 @@ export async function runDiscoveryQuery(
         pastedMatch,
         midpoint,
         effectiveLocation,
+        placePool,
       );
 
       // Geocode any LLM places whose coordinates were missing or >35 km away from active city
@@ -2664,85 +2665,24 @@ export async function runDiscoveryQuery(
           .map((t) => stripEmojis(String(t)));
       }
 
-      let signalSum = 0;
-      const sourceSteps = trace.steps.filter(
-        (s) => s.source !== 'parser' && s.source !== 'consensus',
-      );
-
-      for (let idx = 0; idx < sourceSteps.length; idx += 1) {
-        const step = sourceSteps[idx];
-        step.status = 'scanning';
-        step.countLabel = 'Scanning';
-        emitTrace(trace, onTraceUpdate);
-        await sleep(120);
-
-        const chunk = providerResult.groundingChunks[idx];
-        const queryStr = providerResult.webSearchQueries[idx];
-        const sourceKey = step.source as SocialSourceKey;
-        const baseDetail =
+      const consensusStep = trace.steps[trace.steps.length - 1];
+      const top = finalPlaces[0];
+      if (consensusStep) {
+        consensusStep.status = 'done';
+        consensusStep.headline = `${providerMeta.shortLabel} response ready`;
+        consensusStep.detail =
           finalPlaces.length > 0
-            ? buildStepCompletionDetail(
-                sourceKey,
-                finalPlaces[0],
-                finalPlaces,
-                pastedMatch,
-              )
-            : {
-                headline: `${SOCIAL_SOURCE_META[sourceKey].name} consulted`,
-                detail: `${providerMeta.shortLabel} synthesized recommendations directly.`,
-                countLabel: 'Done',
-                signalCount: 6,
-                url: undefined,
-              };
-
-        step.status = 'done';
-        if (chunk) {
-          step.headline = `${SOCIAL_SOURCE_META[sourceKey].name} grounded via live web`;
-          step.detail = queryStr
-            ? `Searched "${queryStr}" -> matched ${chunk.title}`
-            : `Grounded citation: ${chunk.title}`;
-          step.countLabel = 'Grounded';
-          step.url = chunk.uri;
-          signalSum += 12;
-        } else {
-          step.headline = baseDetail.headline;
-          step.detail = queryStr
-            ? `Search query: "${queryStr}" · ${baseDetail.detail}`
-            : baseDetail.detail;
-          step.countLabel = baseDetail.countLabel;
-          step.url = baseDetail.url;
-          signalSum += baseDetail.signalCount;
-        }
-        trace.durationMs = Date.now() - startedAt;
-        emitTrace(trace, onTraceUpdate);
+            ? `Recommended ${finalPlaces.length} spots (${top.name} & more) with 1-tap lookup links`
+            : `Answered directly via ${providerMeta.shortLabel}`;
+        consensusStep.countLabel = finalPlaces.length > 0 ? `${finalPlaces.length} picks` : 'Answered';
       }
 
-      const consensusStep = trace.steps[trace.steps.length - 1];
-      consensusStep.status = 'scanning';
-      consensusStep.countLabel = 'Ranking';
-      emitTrace(trace, onTraceUpdate);
-      await sleep(120);
-
-      const top = finalPlaces[0];
-      const groundedSuffix =
-        providerResult.groundingChunks.length > 0
-          ? ` with ${providerResult.groundingChunks.length} live web citations`
-          : '';
-      consensusStep.status = 'done';
-      consensusStep.headline = `${providerMeta.shortLabel} response ready`;
-      consensusStep.detail = top
-        ? `Ranked ${top.name} (${top.matchScore}%) top across ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}${groundedSuffix}`
-        : `Completed live response via ${providerMeta.shortLabel}${groundedSuffix}`;
-      consensusStep.countLabel = top ? `${top.matchScore}% top` : 'Ready';
-
-      trace.totalSignals = Math.max(
-        signalSum,
-        providerResult.groundingChunks.length * 8 + effectiveSources.length * 6,
-      );
+      trace.totalSignals = finalPlaces.length;
       trace.durationMs = Date.now() - startedAt;
-      trace.consensusSummary = top
-        ? `${providerMeta.label} cross-referenced ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}${groundedSuffix}; ${top.name} leads at ${top.matchScore}%.`
-        : `${providerMeta.label} answered directly${groundedSuffix}.`;
+      trace.consensusSummary =
+        finalPlaces.length > 0
+          ? `Powered by ${providerMeta.shortLabel} · ${finalPlaces.length} spots`
+          : `Answered via ${providerMeta.shortLabel}`;
       emitTrace(trace, onTraceUpdate);
 
       const cleanReply =
@@ -2753,6 +2693,18 @@ export async function runDiscoveryQuery(
         (top
           ? `Found ${finalPlaces.map((p) => p.name).join(', ')} around ${top.neighborhood}.`
           : 'Completed your AI request.');
+
+      const followUpQuestions = Array.isArray(parsed?.followUpQuestions)
+        ? parsed.followUpQuestions
+            .map((q) => stripEmojis(String(q)))
+            .filter(Boolean)
+            .slice(0, 3)
+        : top
+          ? [
+              `What should we order at ${top.name}?`,
+              `Show more places like ${top.name}`,
+            ]
+          : undefined;
 
       if (finalPlaces.length > 0) {
         recentRecommendedIds = Array.from(
@@ -2766,17 +2718,18 @@ export async function runDiscoveryQuery(
         trace: cloneTrace(trace),
         midpoint,
         resolvedLocation,
+        followUpQuestions,
         suggestedTitle: parsed?.suggestedTitle
           ? stripEmojis(parsed.suggestedTitle)
           : top
-            ? `${top.neighborhood} Date Picks`
-            : 'AI Dining Picks',
+            ? `${top.neighborhood} Picks`
+            : 'Food Concierge',
       };
     } catch (error) {
-      // NEVER silently swallow a configured real AI provider error into fake Tokyo spots!
+      // NEVER silently swallow a configured real AI provider error into fake spots!
       const isAbort = error instanceof Error && error.name === 'AbortError';
       const errMessage = isAbort
-        ? `${providerMeta.label} timed out after 20s. Try again or pick a faster model in Settings.`
+        ? `${providerMeta.label} timed out after 35s. Try again or pick a faster model in Settings.`
         : error instanceof Error
           ? error.message
           : `Unable to reach ${providerMeta.label}.`;
@@ -2796,7 +2749,7 @@ export async function runDiscoveryQuery(
       emitTrace(trace, onTraceUpdate);
 
       return {
-        replyText: `${errMessage} Open AI Settings to verify your key/model, or switch to free Live Map Search.`,
+        replyText: `${errMessage} Open Google AI Settings to check your key/model, or switch to Free Live Map Search.`,
         places: [],
         trace: cloneTrace(trace),
         midpoint,
@@ -2864,54 +2817,26 @@ async function runLiveMapSearchSteps(
   );
 
   const topPlace = ranked[0] || placePool[0];
-  let totalSignals = 0;
-
-  const sourceSteps = trace.steps.filter(
-    (s) => s.source !== 'parser' && s.source !== 'consensus',
-  );
-
-  for (const step of sourceSteps) {
-    step.status = 'scanning';
-    step.countLabel = 'Scanning';
-    trace.durationMs = Date.now() - startedAt;
-    emitTrace(trace, onTraceUpdate);
-
-    await sleep(140);
-
-    const completed = buildStepCompletionDetail(
-      step.source as SocialSourceKey,
-      topPlace,
-      ranked,
-      pastedMatch,
-    );
-    step.status = 'done';
-    step.headline = completed.headline;
-    step.detail = completed.detail;
-    step.countLabel = completed.countLabel;
-    step.url = completed.url;
-    totalSignals += completed.signalCount;
-    trace.durationMs = Date.now() - startedAt;
-    emitTrace(trace, onTraceUpdate);
-  }
-
   const consensusStep = trace.steps[trace.steps.length - 1];
   consensusStep.status = 'scanning';
   consensusStep.countLabel = 'Ranking';
   emitTrace(trace, onTraceUpdate);
 
-  await sleep(130);
+  await sleep(100);
 
   const secondPlace = ranked[1];
   consensusStep.status = 'done';
-  consensusStep.headline = 'Consensus ranking finalized';
-  consensusStep.detail = secondPlace
-    ? `Ranked ${topPlace.name} (${topPlace.matchScore}%) & ${secondPlace.name} (${secondPlace.matchScore}%) highest`
-    : `Ranked ${topPlace.name} (${topPlace.matchScore}%) highest`;
-  consensusStep.countLabel = `${topPlace.matchScore}% top`;
+  consensusStep.headline = 'Pinned spots & lookup links';
+  consensusStep.detail = topPlace
+    ? secondPlace
+      ? `Showing ${ranked.length} places starting with ${topPlace.name} & ${secondPlace.name}`
+      : `Showing ${topPlace.name}`
+    : 'No mapped places found nearby';
+  consensusStep.countLabel = `${ranked.length} spots`;
 
-  trace.totalSignals = totalSignals;
+  trace.totalSignals = ranked.length;
   trace.durationMs = Date.now() - startedAt;
-  trace.consensusSummary = `Cross-referenced ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}; ${ranked.length} spots verified with ${topPlace.matchScore}% top agreement.`;
+  trace.consensusSummary = `Found ${ranked.length} real spots`;
   emitTrace(trace, onTraceUpdate);
 
   const { replyText, suggestedTitle } = buildInstantReply(
@@ -2925,12 +2850,20 @@ async function runLiveMapSearchSteps(
     effectiveLocation,
   );
 
+  const followUpQuestions = topPlace
+    ? [
+        `Show more spots different from ${topPlace.name}`,
+        `Best coffee & dessert near ${topPlace.neighborhood}`,
+      ]
+    : undefined;
+
   return {
     replyText,
     places: ranked,
     trace: cloneTrace(trace),
     midpoint,
     resolvedLocation,
+    followUpQuestions,
     suggestedTitle,
   };
 }

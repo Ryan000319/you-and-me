@@ -1,7 +1,6 @@
 import {
   DEFAULT_SETTINGS,
   INITIAL_THREADS,
-  SEED_PLACES,
 } from '../data/seedData';
 import type {
   AiProviderKey,
@@ -24,10 +23,10 @@ export interface FirebaseWebConfig {
 
 export const STORAGE_KEYS = {
   settings: 'you_and_me.v1.settings',
-  threads: 'you_and_me.v1.threads',
-  savedPlaceIds: 'you_and_me.v1.saved_place_ids',
-  visitedStampIds: 'you_and_me.v1.visited_stamp_ids',
-  customPlaces: 'you_and_me.v1.custom_places',
+  threads: 'you_and_me.v2.threads',
+  savedPlaceIds: 'you_and_me.v2.saved_place_ids',
+  visitedStampIds: 'you_and_me.v2.visited_stamp_ids',
+  customPlaces: 'you_and_me.v2.custom_places',
   openRouterVerifier: 'you_and_me.v1.openrouter_pkce_verifier',
   firebaseConfig: 'you_and_me.v1.firebase_config',
 } as const;
@@ -212,7 +211,7 @@ export function saveThreads(threads: DateThread[]): void {
 export function loadSavedPlaceIds(): string[] {
   const stored = readJson<string[]>(STORAGE_KEYS.savedPlaceIds);
   if (!Array.isArray(stored)) {
-    return SEED_PLACES.filter((place) => place.saved).map((place) => place.id);
+    return [];
   }
   return Array.from(new Set(stored.filter((id) => typeof id === 'string')));
 }
@@ -224,9 +223,7 @@ export function saveSavedPlaceIds(ids: string[]): void {
 export function loadVisitedStampIds(): string[] {
   const stored = readJson<string[]>(STORAGE_KEYS.visitedStampIds);
   if (!Array.isArray(stored)) {
-    return SEED_PLACES.filter((place) => place.visitedStamp).map(
-      (place) => place.id,
-    );
+    return [];
   }
   return Array.from(new Set(stored.filter((id) => typeof id === 'string')));
 }
