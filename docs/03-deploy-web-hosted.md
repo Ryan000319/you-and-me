@@ -23,7 +23,7 @@ npx wrangler login
 npx wrangler pages deploy dist --project-name you-and-me
 ```
 
-Wrangler prints your live HTTPS URL (for example `https://you-and-me.pages.dev`).
+Wrangler prints your live HTTPS URL (`https://you-and-me-6yk.pages.dev`).
 
 ### What Runs Automatically on Cloudflare Pages
 - `wrangler.jsonc`: Sets `"pages_build_output_dir": "./dist"` and `"compatibility_date": "2026-12-18"` with zero paid bindings.

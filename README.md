@@ -2,7 +2,7 @@
 
 **Cozy, romantic, AI-powered dining discovery PWA for couples and best friends — built to run at $0 forever.**
 
-- **Live App:** [https://you-and-me.pages.dev](https://you-and-me.pages.dev)
+- **Live App:** [https://you-and-me-6yk.pages.dev](https://you-and-me-6yk.pages.dev)
 - **Repository:** [https://github.com/Ryan000319/you-and-me](https://github.com/Ryan000319/you-and-me)
 
 ---
