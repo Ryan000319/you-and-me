@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   X,
   ExternalLink,
-  KeyRound,
   ShieldCheck,
   MapPin,
   Bookmark,
@@ -17,14 +16,15 @@ import {
   Eye,
   EyeOff,
   RefreshCw,
-  Sparkles,
+  Check,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { SOCIAL_SOURCE_META } from '../data/seedData';
 import {
   PROVIDER_META,
   fetchProviderModels,
   isProviderConfigured,
-  startOpenRouterPkceLogin,
   testProviderConnection,
 } from '../services/aiService';
 import {
@@ -62,14 +62,6 @@ interface ConnectionTestState {
 }
 
 const SOCIAL_KEYS: SocialSourceKey[] = ['maps', 'xhs', 'tiktok', 'instagram', 'facebook'];
-const PROVIDER_KEYS: AiProviderKey[] = [
-  'demo',
-  'gemini',
-  'openrouter',
-  'openai',
-  'anthropic',
-  'ollama',
-];
 
 function renderSocialIcon(key: SocialSourceKey) {
   if (key === 'maps') return <MapPin size={16} strokeWidth={1.85} />;
@@ -110,6 +102,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [fbAppId, setFbAppId] = useState(initialFb?.appId || '');
   const [fbAuthDomain, setFbAuthDomain] = useState(initialFb?.authDomain || '');
   const [syncMode, setSyncMode] = useState<SyncMode>(() => getSyncMode());
+  const [showSyncSetup, setShowSyncSetup] = useState<boolean>(() => getSyncMode() === 'firebase');
   const [fbTestState, setFbTestState] = useState<ConnectionTestState>({ status: 'idle' });
 
   useEffect(() => {
@@ -139,6 +132,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
     onUpdateSettings(nextSettings);
     setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
+
+    if (provider === 'gemini' && trimmed.startsWith('AIza') && trimmed.length >= 30) {
+      void handleTestProvider('gemini', nextSettings);
+      void handleFetchModels('gemini', nextSettings);
+    }
   };
 
   const clearProviderKey = (provider: AiProviderKey) => {
@@ -164,25 +162,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
   };
 
-  const handleFetchModels = async (provider: AiProviderKey) => {
+  const handleFetchModels = async (
+    provider: AiProviderKey,
+    overrideSettings?: AppSettings,
+  ) => {
+    const activeSettings = overrideSettings || settings;
     setFetchingModels((prev) => ({ ...prev, [provider]: true }));
     try {
-      const result = await fetchProviderModels(provider, settings);
+      const result = await fetchProviderModels(provider, activeSettings);
       setFetchedModels((prev) => ({ ...prev, [provider]: result.models }));
-      if (result.ok && result.models.length > 0) {
-        const currentModel =
-          settings.providerModels[provider] || PROVIDER_META[provider].defaultModel;
-        if (!result.models.includes(currentModel) && provider === 'ollama') {
-          setProviderModel(provider, result.models[0]);
-        }
+      if (result.ok) {
         setProviderTests((prev) => ({
           ...prev,
-          [provider]: { status: 'ok', message: result.message },
+          [provider]:
+            prev[provider]?.status === 'ok'
+              ? prev[provider]
+              : { status: 'ok', message: result.message },
         }));
-      } else {
+      } else if (!overrideSettings) {
         setProviderTests((prev) => ({
           ...prev,
-          [provider]: { status: result.ok ? 'ok' : 'error', message: result.message },
+          [provider]: { status: 'error', message: result.message },
         }));
       }
     } finally {
@@ -198,13 +198,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onToast(`Switched discovery engine to ${PROVIDER_META[provider].label}.`);
   };
 
-  const handleTestProvider = async (provider: AiProviderKey) => {
+  const handleTestProvider = async (
+    provider: AiProviderKey,
+    overrideSettings?: AppSettings,
+  ) => {
+    const activeSettings = overrideSettings || settings;
     setProviderTests((prev) => ({
       ...prev,
       [provider]: { status: 'testing', message: 'Testing connection...' },
     }));
     try {
-      const result = await testProviderConnection(provider, settings);
+      const result = await testProviderConnection(provider, activeSettings);
       setProviderTests((prev) => ({
         ...prev,
         [provider]: {
@@ -278,14 +282,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onToast('Cleared Firebase config. Using same-browser multi-tab sync.');
   };
 
-  const handleOpenRouterConnect = async () => {
-    try {
-      await startOpenRouterPkceLogin();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Unable to start OpenRouter login.');
-    }
-  };
-
   return (
     <div
       className="modal-scrim"
@@ -303,7 +299,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Connections &amp; Taste Settings
             </h2>
             <p className="modal-sub">
-              Control which social apps power your Discovery Flow and connect your own AI account at $0 server cost.
+              Control which social apps power your Discovery Flow and connect your free Google Gemini key.
             </p>
           </div>
           <button
@@ -334,7 +330,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className={`seg-btn${activeTab === 'ai' ? ' is-active' : ''}`}
               onClick={() => setActiveTab('ai')}
             >
-              Your Own AI Provider
+              Google AI
             </button>
             <button
               type="button"
@@ -394,446 +390,490 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {activeTab === 'ai' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div
-                style={{
-                  padding: '10px 13px',
-                  borderRadius: 12,
-                  background: 'var(--secondary-wash)',
-                  color: 'var(--secondary)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  fontSize: 14,
-                  fontWeight: 700,
-                }}
-              >
-                <ShieldCheck size={17} strokeWidth={2} style={{ flexShrink: 0 }} />
-                <span>
-                  Bring your own free Gemini key, OpenRouter PKCE login, or local Ollama — keys stay strictly on this device ($0 developer cost).
-                </span>
-              </div>
+          {activeTab === 'ai' && (() => {
+            const geminiMeta = PROVIDER_META.gemini;
+            const isGeminiActive = settings.activeProvider === 'gemini';
+            const geminiKey = settings.providerKeys.gemini || '';
+            const hasGeminiKey = isProviderConfigured('gemini', settings);
+            const geminiModel = settings.providerModels.gemini || geminiMeta.defaultModel;
+            const geminiTest = providerTests.gemini;
+            const geminiVerified = geminiTest?.status === 'ok';
+            const isKeyVisible = Boolean(revealedKeys.gemini);
+            const isFetchingGemini = Boolean(fetchingModels.gemini);
+            const isCustomGeminiModel = Boolean(customModelMode.gemini);
+            const geminiModelOptions = Array.from(
+              new Set([
+                geminiModel,
+                ...(fetchedModels.gemini || []),
+                ...geminiMeta.suggestedModels,
+              ].filter(Boolean)),
+            );
 
-              <div
-                style={{
-                  padding: '11px 14px',
-                  borderRadius: 12,
-                  background: 'var(--accent-wash)',
-                  border: '1px solid var(--border-subtle)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                  fontSize: 13.5,
-                  color: 'var(--ink-secondary)',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    fontWeight: 700,
-                    color: 'var(--ink-primary)',
-                  }}
-                >
-                  <Sparkles size={14} strokeWidth={2} />
-                  <span>Quick $0 Setup Guide</span>
-                </div>
-                <div>
-                  <strong>Fastest Free Key (Google Gemini):</strong> Click <em>Get Key</em> on Google Gemini below, paste your AIzaSy key, keep <code>gemini-3.5-flash-lite</code>, then click <em>Test Connection</em>.
-                </div>
-                <div>
-                  <strong>1-Click Free Sign-In (OpenRouter):</strong> Click <em>Connect with OpenRouter (PKCE)</em> — it defaults to <code>openrouter/free</code> ($0 balance needed) and lets you pick free models via <em>Fetch Models</em>.
-                </div>
-              </div>
+            const stepBadgeStyle = (done: boolean): React.CSSProperties => ({
+              width: 22,
+              height: 22,
+              borderRadius: '999px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 12,
+              fontWeight: 700,
+              flexShrink: 0,
+              background: done ? 'var(--secondary)' : 'var(--accent-wash)',
+              color: done ? '#FFFFFF' : 'var(--accent-deep)',
+              border: done ? 'none' : '1px solid var(--border-subtle)',
+            });
 
-              <div className="settings-grid-2">
-                {PROVIDER_KEYS.map((key) => {
-                  const meta = PROVIDER_META[key];
-                  const isActive = settings.activeProvider === key;
-                  const configured = isProviderConfigured(key, settings);
-                  const currentKey = settings.providerKeys[key] || '';
-                  const currentModel = settings.providerModels[key] || meta.defaultModel;
-                  const testState = providerTests[key];
-                  const isKeyVisible = Boolean(revealedKeys[key]);
-                  const isFetching = Boolean(fetchingModels[key]);
-                  const isCustomModel = Boolean(customModelMode[key]);
-                  const modelOptions = Array.from(
-                    new Set([
-                      currentModel,
-                      ...(fetchedModels[key] || []),
-                      ...meta.suggestedModels,
-                    ].filter(Boolean)),
-                  );
-
-                  return (
-                    <div key={key} className={`settings-card${isActive ? ' is-active' : ''}`}>
-                      <div className="settings-card-row">
-                        <div>
-                          <div style={{ fontWeight: 700, fontSize: 15 }}>{meta.label}</div>
-                          <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                            {meta.badge}
-                            {key !== 'demo' ? ` · ${currentModel}` : ''}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className={isActive ? 'btn-primary' : 'btn-soft'}
-                          style={{ height: 34, padding: '0 13px' }}
-                          onClick={() => selectProvider(key)}
-                        >
-                          {isActive ? 'Active' : 'Use'}
-                        </button>
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                {/* Hero Guided Card: Google Gemini Free Key */}
+                <div className={`settings-card${isGeminiActive ? ' is-active' : ''}`}>
+                  <div className="settings-card-row">
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 16 }}>
+                        Google Gemini (Free Key)
                       </div>
+                      <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                        Free Tier · {geminiModel}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={isGeminiActive ? 'btn-primary' : 'btn-soft'}
+                      style={{ height: 34, padding: '0 14px' }}
+                      onClick={() => selectProvider('gemini')}
+                    >
+                      {isGeminiActive ? 'Active' : 'Use Gemini'}
+                    </button>
+                  </div>
 
-                      <p style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                        {meta.description}
-                      </p>
-
-                      {key === 'openrouter' && (
-                        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            style={{ height: 34, fontSize: 13.5 }}
-                            onClick={handleOpenRouterConnect}
-                          >
-                            <KeyRound size={14} strokeWidth={2} />
-                            <span>Connect with OpenRouter (PKCE)</span>
-                          </button>
+                  {/* Step 1 */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      paddingTop: 4,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <span style={stepBadgeStyle(hasGeminiKey)}>
+                        {hasGeminiKey ? <Check size={13} strokeWidth={2.5} /> : '1'}
+                      </span>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 14 }}>
+                          Get a free key (no credit card)
                         </div>
-                      )}
-
-                      {meta.requiresKey && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                          <div
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                            }}
-                          >
-                            <label className="field-label" htmlFor={`key-${key}`} style={{ marginBottom: 0 }}>
-                              API Key ({configured ? 'Saved locally' : 'Auto-activates on paste'})
-                            </label>
-                            {meta.docsUrl && (
-                              <a
-                                href={meta.docsUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="step-url-link"
-                              >
-                                <span>Get Key</span>
-                                <ExternalLink size={12} strokeWidth={2} />
-                              </a>
-                            )}
-                          </div>
-                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                            <input
-                              id={`key-${key}`}
-                              className="cute-input"
-                              type={isKeyVisible ? 'text' : 'password'}
-                              value={currentKey}
-                              onChange={(e) => setProviderKey(key, e.target.value)}
-                              placeholder={meta.keyPlaceholder}
-                              style={{ flex: 1 }}
-                            />
-                            <button
-                              type="button"
-                              className="btn-soft"
-                              style={{ height: 34, padding: '0 9px', flexShrink: 0 }}
-                              aria-label={isKeyVisible ? `Hide ${meta.shortLabel} API key` : `Show ${meta.shortLabel} API key`}
-                              onClick={() =>
-                                setRevealedKeys((prev) => ({ ...prev, [key]: !prev[key] }))
-                              }
-                            >
-                              {isKeyVisible ? <EyeOff size={14} strokeWidth={1.9} /> : <Eye size={14} strokeWidth={1.9} />}
-                            </button>
-                            {currentKey.length > 0 && (
-                              <button
-                                type="button"
-                                className="btn-soft"
-                                style={{ height: 34, padding: '0 9px', flexShrink: 0 }}
-                                aria-label={`Clear ${meta.shortLabel} API key`}
-                                onClick={() => clearProviderKey(key)}
-                              >
-                                <Trash2 size={14} strokeWidth={1.9} />
-                              </button>
-                            )}
-                          </div>
+                        <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                          Sign in to Google AI Studio and click Create API key.
                         </div>
-                      )}
+                      </div>
+                    </div>
+                    <a
+                      href={geminiMeta.docsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn-soft"
+                      style={{
+                        height: 32,
+                        padding: '0 12px',
+                        fontSize: 13,
+                        textDecoration: 'none',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <span>Open Google AI Studio</span>
+                      <ExternalLink size={12} strokeWidth={2} />
+                    </a>
+                  </div>
 
-                      {key === 'ollama' && (
-                        <div>
-                          <label className="field-label" htmlFor="ollama-url">
-                            Local Ollama Endpoint
-                          </label>
-                          <input
-                            id="ollama-url"
-                            className="cute-input"
-                            type="url"
-                            value={settings.ollamaUrl}
-                            onChange={(e) =>
-                              onUpdateSettings({ ...settings, ollamaUrl: e.target.value })
-                            }
-                            placeholder="http://localhost:11434"
-                          />
-                        </div>
-                      )}
-
-                      {key !== 'demo' && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                          <div
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              gap: 8,
-                            }}
-                          >
-                            <label className="field-label" htmlFor={`model-${key}`} style={{ marginBottom: 0 }}>
-                              Model
-                            </label>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <button
-                                type="button"
-                                className="step-url-link"
-                                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
-                                onClick={() =>
-                                  setCustomModelMode((prev) => ({ ...prev, [key]: !prev[key] }))
-                                }
-                              >
-                                <span>{isCustomModel ? 'Use list' : 'Custom ID'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-soft"
-                                style={{ height: 26, padding: '0 9px', fontSize: 12 }}
-                                disabled={isFetching}
-                                onClick={() => void handleFetchModels(key)}
-                              >
-                                <RefreshCw
-                                  size={11}
-                                  strokeWidth={2}
-                                  className={isFetching ? 'spin-icon' : undefined}
-                                />
-                                <span>{isFetching ? 'Loading...' : 'Fetch Models'}</span>
-                              </button>
-                            </div>
-                          </div>
-
-                          {isCustomModel ? (
-                            <input
-                              id={`model-${key}`}
-                              className="cute-input"
-                              type="text"
-                              value={currentModel}
-                              onChange={(e) => setProviderModel(key, e.target.value)}
-                              placeholder={meta.defaultModel}
-                            />
-                          ) : (
-                            <select
-                              id={`model-${key}`}
-                              className="cute-input"
-                              value={currentModel}
-                              onChange={(e) => {
-                                if (e.target.value === '__custom__') {
-                                  setCustomModelMode((prev) => ({ ...prev, [key]: true }));
-                                } else {
-                                  setProviderModel(key, e.target.value);
-                                }
-                              }}
-                            >
-                              {modelOptions.map((modelId) => (
-                                <option key={modelId} value={modelId}>
-                                  {modelId}
-                                </option>
-                              ))}
-                              <option value="__custom__">Custom model ID...</option>
-                            </select>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="provider-test-row">
+                  {/* Step 2 */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <span style={stepBadgeStyle(hasGeminiKey)}>
+                        {hasGeminiKey ? <Check size={13} strokeWidth={2.5} /> : '2'}
+                      </span>
+                      <label
+                        className="field-label"
+                        htmlFor="key-gemini"
+                        style={{ marginBottom: 0, fontSize: 14 }}
+                      >
+                        Paste your key below {hasGeminiKey ? '(saved on this device)' : '(auto-activates & verifies)'}
+                      </label>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      <input
+                        id="key-gemini"
+                        className="cute-input"
+                        type={isKeyVisible ? 'text' : 'password'}
+                        value={geminiKey}
+                        onChange={(e) => setProviderKey('gemini', e.target.value)}
+                        placeholder={geminiMeta.keyPlaceholder}
+                        style={{ flex: 1 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn-soft"
+                        style={{ height: 34, padding: '0 9px', flexShrink: 0 }}
+                        aria-label={isKeyVisible ? 'Hide Gemini API key' : 'Show Gemini API key'}
+                        onClick={() =>
+                          setRevealedKeys((prev) => ({ ...prev, gemini: !prev.gemini }))
+                        }
+                      >
+                        {isKeyVisible ? (
+                          <EyeOff size={14} strokeWidth={1.9} />
+                        ) : (
+                          <Eye size={14} strokeWidth={1.9} />
+                        )}
+                      </button>
+                      {geminiKey.length > 0 && (
                         <button
                           type="button"
                           className="btn-soft"
-                          style={{ height: 31, padding: '0 11px', fontSize: 13 }}
-                          disabled={testState?.status === 'testing'}
-                          onClick={() => void handleTestProvider(key)}
+                          style={{ height: 34, padding: '0 9px', flexShrink: 0 }}
+                          aria-label="Clear Gemini API key"
+                          onClick={() => clearProviderKey('gemini')}
                         >
-                          {testState?.status === 'testing' ? (
+                          <Trash2 size={14} strokeWidth={1.9} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Step 3 */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                        <span style={stepBadgeStyle(geminiVerified)}>
+                          {geminiVerified ? <Check size={13} strokeWidth={2.5} /> : '3'}
+                        </span>
+                        <label
+                          className="field-label"
+                          htmlFor="model-gemini"
+                          style={{ marginBottom: 0, fontSize: 14 }}
+                        >
+                          Pick a model &amp; verify
+                        </label>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="step-url-link"
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            cursor: 'pointer',
+                          }}
+                          onClick={() =>
+                            setCustomModelMode((prev) => ({
+                              ...prev,
+                              gemini: !prev.gemini,
+                            }))
+                          }
+                        >
+                          <span>{isCustomGeminiModel ? 'Use list' : 'Custom ID'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-soft"
+                          style={{ height: 28, padding: '0 10px', fontSize: 12.5 }}
+                          disabled={isFetchingGemini}
+                          onClick={() => void handleFetchModels('gemini')}
+                        >
+                          <RefreshCw
+                            size={12}
+                            strokeWidth={2}
+                            className={isFetchingGemini ? 'spin-icon' : undefined}
+                          />
+                          <span>{isFetchingGemini ? 'Loading...' : 'Fetch Models'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {isCustomGeminiModel ? (
+                      <input
+                        id="model-gemini"
+                        className="cute-input"
+                        type="text"
+                        value={geminiModel}
+                        onChange={(e) => setProviderModel('gemini', e.target.value)}
+                        placeholder={geminiMeta.defaultModel}
+                      />
+                    ) : (
+                      <select
+                        id="model-gemini"
+                        className="cute-input"
+                        value={geminiModel}
+                        onChange={(e) => {
+                          if (e.target.value === '__custom__') {
+                            setCustomModelMode((prev) => ({ ...prev, gemini: true }));
+                          } else {
+                            setProviderModel('gemini', e.target.value);
+                          }
+                        }}
+                      >
+                        {geminiModelOptions.map((modelId) => (
+                          <option key={modelId} value={modelId}>
+                            {modelId}
+                          </option>
+                        ))}
+                        <option value="__custom__">Custom model ID...</option>
+                      </select>
+                    )}
+
+                    <div className="provider-test-row">
+                      <button
+                        type="button"
+                        className="btn-soft"
+                        style={{ height: 32, padding: '0 13px', fontSize: 13.5 }}
+                        disabled={geminiTest?.status === 'testing'}
+                        onClick={() => void handleTestProvider('gemini')}
+                      >
+                        {geminiTest?.status === 'testing' ? (
+                          <Loader2 size={13} strokeWidth={2} className="spin-icon" />
+                        ) : null}
+                        <span>
+                          {geminiTest?.status === 'testing' ? 'Testing...' : 'Test Connection'}
+                        </span>
+                      </button>
+
+                      {geminiTest &&
+                        geminiTest.status !== 'idle' &&
+                        geminiTest.status !== 'testing' && (
+                          <span
+                            className={`test-status-pill${geminiTest.status === 'ok' ? ' is-ok' : ' is-err'}`}
+                          >
+                            {geminiTest.status === 'ok' ? (
+                              <CheckCircle2
+                                size={13}
+                                strokeWidth={2.2}
+                                style={{ flexShrink: 0 }}
+                              />
+                            ) : (
+                              <AlertCircle
+                                size={13}
+                                strokeWidth={2.2}
+                                style={{ flexShrink: 0 }}
+                              />
+                            )}
+                            <span>{geminiTest.message}</span>
+                          </span>
+                        )}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      padding: '8px 11px',
+                      borderRadius: 10,
+                      background: 'var(--secondary-wash)',
+                      color: 'var(--secondary)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 7,
+                      fontSize: 13,
+                      fontWeight: 700,
+                    }}
+                  >
+                    <ShieldCheck size={15} strokeWidth={2} style={{ flexShrink: 0 }} />
+                    <span>
+                      Your key stays strictly on this device — never sent to our servers ($0 cost).
+                    </span>
+                  </div>
+                </div>
+
+                {/* Compact Secondary Card: Free Live Map Search */}
+                <div
+                  className={`settings-card${settings.activeProvider === 'demo' ? ' is-active' : ''}`}
+                >
+                  <div className="settings-card-row">
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 15 }}>
+                        Free Live Map Search (No Key Needed)
+                      </div>
+                      <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                        Instant OpenStreetMap venue discovery around your city without an AI key.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className={settings.activeProvider === 'demo' ? 'btn-primary' : 'btn-soft'}
+                      style={{ height: 34, padding: '0 13px', flexShrink: 0 }}
+                      onClick={() => selectProvider('demo')}
+                    >
+                      {settings.activeProvider === 'demo' ? 'Active' : 'Use Free Search'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Collapsible 2-Phone Live Sync (Optional Firebase Spark Free) */}
+                <div className={`settings-card${syncMode === 'firebase' ? ' is-active' : ''}`}>
+                  <button
+                    type="button"
+                    onClick={() => setShowSyncSetup((v) => !v)}
+                    aria-expanded={showSyncSetup}
+                    style={{
+                      width: '100%',
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span
+                        className="collectible-icon"
+                        style={{ width: 32, height: 32, borderRadius: 10 }}
+                      >
+                        <Radio size={15} strokeWidth={1.9} />
+                      </span>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 14.5, color: 'var(--ink-primary)' }}>
+                          2-Phone Live Sync (Optional Firebase Spark Free)
+                        </div>
+                        <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                          {syncMode === 'firebase'
+                            ? 'Firebase Spark Live Sync active'
+                            : 'Multi-tab sync active · Click to configure 2-phone room sync'}
+                        </div>
+                      </div>
+                    </div>
+                    {showSyncSetup ? (
+                      <ChevronDown size={16} strokeWidth={2} style={{ color: 'var(--ink-secondary)' }} />
+                    ) : (
+                      <ChevronRight size={16} strokeWidth={2} style={{ color: 'var(--ink-secondary)' }} />
+                    )}
+                  </button>
+
+                  {showSyncSetup && (
+                    <>
+                      <p style={{ fontSize: 13.5, color: 'var(--ink-secondary)', marginTop: 4 }}>
+                        Multi-tab Invite to Table sync works automatically in this browser. Add your own free Firebase Spark Web config to sync live across two separate phones at $0/month.
+                      </p>
+
+                      <div className="settings-grid-2">
+                        <div>
+                          <label className="field-label" htmlFor="fb-api-key">
+                            Firebase API Key
+                          </label>
+                          <input
+                            id="fb-api-key"
+                            className="cute-input"
+                            type="password"
+                            value={fbApiKey}
+                            onChange={(e) => setFbApiKey(e.target.value)}
+                            placeholder="AIzaSy..."
+                          />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="fb-project-id">
+                            Project ID
+                          </label>
+                          <input
+                            id="fb-project-id"
+                            className="cute-input"
+                            type="text"
+                            value={fbProjectId}
+                            onChange={(e) => setFbProjectId(e.target.value)}
+                            placeholder="you-and-me-tables"
+                          />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="fb-app-id">
+                            App ID
+                          </label>
+                          <input
+                            id="fb-app-id"
+                            className="cute-input"
+                            type="text"
+                            value={fbAppId}
+                            onChange={(e) => setFbAppId(e.target.value)}
+                            placeholder="1:1234567890:web:abc123"
+                          />
+                        </div>
+                        <div>
+                          <label className="field-label" htmlFor="fb-auth-domain">
+                            Auth Domain
+                          </label>
+                          <input
+                            id="fb-auth-domain"
+                            className="cute-input"
+                            type="text"
+                            value={fbAuthDomain}
+                            onChange={(e) => setFbAuthDomain(e.target.value)}
+                            placeholder={
+                              fbProjectId.trim()
+                                ? `${fbProjectId.trim()}.firebaseapp.com`
+                                : 'your-project.firebaseapp.com'
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="provider-test-row" style={{ marginTop: 4 }}>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          style={{ height: 32, padding: '0 13px', fontSize: 13 }}
+                          onClick={handleSaveFirebase}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-soft"
+                          style={{ height: 32, padding: '0 12px', fontSize: 13 }}
+                          disabled={fbTestState.status === 'testing'}
+                          onClick={() => void handleTestFirebase()}
+                        >
+                          {fbTestState.status === 'testing' ? (
                             <Loader2 size={13} strokeWidth={2} className="spin-icon" />
                           ) : null}
-                          <span>
-                            {testState?.status === 'testing' ? 'Testing...' : 'Test Connection'}
-                          </span>
+                          <span>{fbTestState.status === 'testing' ? 'Testing...' : 'Test'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-soft"
+                          style={{ height: 32, padding: '0 11px', fontSize: 13 }}
+                          onClick={handleClearFirebase}
+                        >
+                          <Trash2 size={13} strokeWidth={1.9} />
+                          <span>Clear</span>
                         </button>
 
-                        {testState && testState.status !== 'idle' && testState.status !== 'testing' && (
+                        {fbTestState.status !== 'idle' && fbTestState.status !== 'testing' && (
                           <span
-                            className={`test-status-pill${testState.status === 'ok' ? ' is-ok' : ' is-err'}`}
+                            className={`test-status-pill${fbTestState.status === 'ok' ? ' is-ok' : ' is-err'}`}
                           >
-                            {testState.status === 'ok' ? (
+                            {fbTestState.status === 'ok' ? (
                               <CheckCircle2 size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
                             ) : (
                               <AlertCircle size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
                             )}
-                            <span>{testState.message}</span>
+                            <span>{fbTestState.message}</span>
                           </span>
                         )}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* 2-Phone Live Sync (Firebase Spark Free) Card */}
-              <div className={`settings-card${syncMode === 'firebase' ? ' is-active' : ''}`}>
-                <div className="settings-card-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span
-                      className="collectible-icon"
-                      style={{ width: 34, height: 34, borderRadius: 11 }}
-                    >
-                      <Radio size={16} strokeWidth={1.9} />
-                    </span>
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: 15 }}>
-                        2-Phone Live Sync (Firebase Spark Free)
-                      </div>
-                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                        {syncMode === 'firebase'
-                          ? 'Firebase Spark Live Sync active'
-                          : 'Same-browser multi-tab sync active'}
-                      </div>
-                    </div>
-                  </div>
-                  <span
-                    className={`sync-mode-badge${syncMode === 'firebase' ? ' is-firebase' : ''}`}
-                  >
-                    <span className="live-dot" aria-hidden="true" />
-                    <span>
-                      {syncMode === 'firebase'
-                        ? 'Firebase Spark Live Sync active'
-                        : 'Same-browser multi-tab sync active'}
-                    </span>
-                  </span>
-                </div>
-
-                <p style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                  Multi-tab Invite to Table sync works automatically in this browser. Add your own free Firebase Spark Web config to sync live across two separate phones at $0/month.
-                </p>
-
-                <div className="settings-grid-2">
-                  <div>
-                    <label className="field-label" htmlFor="fb-api-key">
-                      Firebase API Key
-                    </label>
-                    <input
-                      id="fb-api-key"
-                      className="cute-input"
-                      type="password"
-                      value={fbApiKey}
-                      onChange={(e) => setFbApiKey(e.target.value)}
-                      placeholder="AIzaSy..."
-                    />
-                  </div>
-                  <div>
-                    <label className="field-label" htmlFor="fb-project-id">
-                      Project ID
-                    </label>
-                    <input
-                      id="fb-project-id"
-                      className="cute-input"
-                      type="text"
-                      value={fbProjectId}
-                      onChange={(e) => setFbProjectId(e.target.value)}
-                      placeholder="you-and-me-tables"
-                    />
-                  </div>
-                  <div>
-                    <label className="field-label" htmlFor="fb-app-id">
-                      App ID
-                    </label>
-                    <input
-                      id="fb-app-id"
-                      className="cute-input"
-                      type="text"
-                      value={fbAppId}
-                      onChange={(e) => setFbAppId(e.target.value)}
-                      placeholder="1:1234567890:web:abc123"
-                    />
-                  </div>
-                  <div>
-                    <label className="field-label" htmlFor="fb-auth-domain">
-                      Auth Domain
-                    </label>
-                    <input
-                      id="fb-auth-domain"
-                      className="cute-input"
-                      type="text"
-                      value={fbAuthDomain}
-                      onChange={(e) => setFbAuthDomain(e.target.value)}
-                      placeholder={
-                        fbProjectId.trim()
-                          ? `${fbProjectId.trim()}.firebaseapp.com`
-                          : 'your-project.firebaseapp.com'
-                      }
-                    />
-                  </div>
-                </div>
-
-                <div className="provider-test-row" style={{ marginTop: 4 }}>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ height: 32, padding: '0 13px', fontSize: 13 }}
-                    onClick={handleSaveFirebase}
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-soft"
-                    style={{ height: 32, padding: '0 12px', fontSize: 13 }}
-                    disabled={fbTestState.status === 'testing'}
-                    onClick={() => void handleTestFirebase()}
-                  >
-                    {fbTestState.status === 'testing' ? (
-                      <Loader2 size={13} strokeWidth={2} className="spin-icon" />
-                    ) : null}
-                    <span>{fbTestState.status === 'testing' ? 'Testing...' : 'Test'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-soft"
-                    style={{ height: 32, padding: '0 11px', fontSize: 13 }}
-                    onClick={handleClearFirebase}
-                  >
-                    <Trash2 size={13} strokeWidth={1.9} />
-                    <span>Clear</span>
-                  </button>
-
-                  {fbTestState.status !== 'idle' && fbTestState.status !== 'testing' && (
-                    <span
-                      className={`test-status-pill${fbTestState.status === 'ok' ? ' is-ok' : ' is-err'}`}
-                    >
-                      {fbTestState.status === 'ok' ? (
-                        <CheckCircle2 size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-                      ) : (
-                        <AlertCircle size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
-                      )}
-                      <span>{fbTestState.message}</span>
-                    </span>
+                    </>
                   )}
                 </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {activeTab === 'style' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>

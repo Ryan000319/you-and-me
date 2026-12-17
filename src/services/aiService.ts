@@ -84,7 +84,7 @@ export const PROVIDER_META: Record<AiProviderKey, ProviderMeta> = {
     badge: 'Free Tier Key',
     description:
       'Use your own free Google AI Studio key. Defaults to gemini-3.5-flash-lite (Free Tier) and auto-enables Search Grounding when your plan allows.',
-    docsUrl: 'https://aistudio.google.com/apikey',
+    docsUrl: 'https://aistudio.google.com/app/api-keys',
     keyPlaceholder: 'AIzaSy...',
     requiresKey: true,
     defaultModel: 'gemini-3.5-flash-lite',

@@ -39,7 +39,7 @@ interface ChatPaneProps {
 
 const PROVIDER_PILL_LABELS: Record<AiProviderKey, string> = {
   demo: 'Live Map Search',
-  gemini: 'Gemini 2.5',
+  gemini: 'Google Gemini',
   openrouter: 'OpenRouter',
   openai: 'ChatGPT',
   anthropic: 'Claude',
@@ -180,7 +180,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
       {activeProvider === 'demo' && !bannerDismissed && (
         <div className="chat-mode-banner" role="status">
           <span className="chat-mode-banner-text">
-            Live Map Search active — Connect your free Gemini key or OpenRouter for full AI
+            Live Map Search active — Add a free Google Gemini key in 15s for full AI
           </span>
           <div className="chat-mode-banner-actions">
             <button
@@ -189,7 +189,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
               onClick={onOpenAiSettings}
             >
               <KeyRound size={12} strokeWidth={2.1} />
-              <span>Connect AI</span>
+              <span>Connect Gemini</span>
             </button>
             <button
               type="button"

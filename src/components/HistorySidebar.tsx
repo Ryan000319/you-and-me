@@ -15,7 +15,7 @@ interface HistorySidebarProps {
 
 const PROVIDER_SHORT: Record<AiProviderKey, string> = {
   demo: 'Live Map Search',
-  gemini: 'Gemini 2.5',
+  gemini: 'Google Gemini',
   openrouter: 'OpenRouter',
   openai: 'ChatGPT',
   anthropic: 'Claude',
