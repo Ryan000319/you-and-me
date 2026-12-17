@@ -1,0 +1,776 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="patisserie" data-view="desktop">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>You &amp; Me — Romantic Couple &amp; Friends Food Map</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Soft Boutique Header Bar -->
+  <header class="top-bar">
+    <div class="brand-lockup">
+      <div class="brand-medallion">
+        <img src="images/brand-emblem.png" alt="You and Me emblem" class="brand-emblem-img" />
+      </div>
+      <div class="brand-text-wrap">
+        <span class="brand-wordmark">You &amp; Me</span>
+        <span class="brand-tagline">Table for two &amp; dear friends</span>
+      </div>
+    </div>
+
+    <div class="top-center-controls">
+      <!-- Segmented Romantic Theme Selector -->
+      <div class="segmented" role="group" aria-label="Color Theme">
+        <button type="button" class="seg-btn is-active" data-theme-target="patisserie">
+          <span class="theme-dot dot-patisserie" aria-hidden="true"></span>
+          <span>Blush Patisserie</span>
+        </button>
+        <button type="button" class="seg-btn" data-theme-target="peach">
+          <span class="theme-dot dot-peach" aria-hidden="true"></span>
+          <span>Peach Milk &amp; Honey</span>
+        </button>
+        <button type="button" class="seg-btn" data-theme-target="lavender">
+          <span class="theme-dot dot-lavender" aria-hidden="true"></span>
+          <span>Starlit Lavender</span>
+        </button>
+      </div>
+
+      <!-- Segmented View Toggle -->
+      <div class="segmented" role="group" aria-label="Viewport Mode">
+        <button type="button" class="seg-btn is-active" data-view-target="desktop">
+          <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="2.5" width="12" height="8.5" rx="2" />
+            <path d="M5.5 13.5h5M8 11v2.5" />
+          </svg>
+          <span>Desktop</span>
+        </button>
+        <button type="button" class="seg-btn" data-view-target="mobile">
+          <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4.25" y="1.75" width="7.5" height="12.5" rx="2" />
+            <path d="M7.25 11.75h1.5" />
+          </svg>
+          <span>iOS</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="top-right-controls">
+      <button type="button" class="settings-trigger" id="openSettingsBtn" aria-label="Open Settings">
+        <span class="live-dot" aria-hidden="true"></span>
+        <span class="settings-provider-label" id="headerProviderLabel">Gemini</span>
+        <span class="divider-v" aria-hidden="true"></span>
+        <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2.5 4.5h11M2.5 11.5h11" />
+          <circle cx="5.5" cy="4.5" r="1.5" fill="var(--surface-card)" />
+          <circle cx="10.5" cy="11.5" r="1.5" fill="var(--surface-card)" />
+        </svg>
+        <span>Settings</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- ==================== DESKTOP 3-PANE WORKSPACE ==================== -->
+    <section class="desktop-shell" id="desktopLayout" aria-label="Desktop Workspace">
+      <!-- LEFT PANE: Our Date Ideas & Craving Mixer -->
+      <aside class="pane pane-sidebar" aria-label="Our Date Ideas and Saved Spots">
+        <div class="sidebar-actions">
+          <button type="button" class="new-thread-btn" id="newChatBtn">
+            <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 3.25v9.5M3.25 8h9.5" />
+            </svg>
+            <span>New Date Idea</span>
+          </button>
+          <button type="button" class="saved-counter-btn" id="savedSpotsBtn" title="View Saved Together spots">
+            <svg class="ui-icon heart-icon" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 13.4s-4.75-3.1-5.65-6.05a3.35 3.35 0 0 1 5.65-3.3 3.35 3.35 0 0 1 5.65 3.3C12.75 10.3 8 13.4 8 13.4Z" />
+            </svg>
+            <span class="tabular" id="savedCountLabel">2</span>
+          </button>
+        </div>
+
+        <!-- Craving Mixer (2-Person Dual Input) -->
+        <div class="mixer-panel" id="mixerPanel">
+          <div class="mixer-head">
+            <div class="mixer-label-group">
+              <svg class="ui-icon mixer-accent-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="5.75" cy="5.5" r="2.25" />
+                <circle cx="10.75" cy="6.25" r="1.75" />
+                <path d="M2 13a3.75 3.75 0 0 1 7.5 0M9.5 13a2.75 2.75 0 0 1 4.5-2.1" />
+              </svg>
+              <span class="mixer-title">Craving Mixer</span>
+            </div>
+            <label class="toggle-switch" aria-label="Toggle Craving Mixer">
+              <input type="checkbox" id="mixerToggle" />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+          <p class="mixer-hint">Mix two cravings into one sweet halfway pick.</p>
+          <div class="mixer-fields" id="mixerBody" hidden>
+            <div class="mixer-field">
+              <label for="mixerPersonA">My craving</label>
+              <input type="text" id="mixerPersonA" value="Spicy Thai" placeholder="e.g. Spicy Thai" />
+            </div>
+            <div class="mixer-field">
+              <label for="mixerPersonB">Their craving</label>
+              <input type="text" id="mixerPersonB" value="Handmade Pasta" placeholder="e.g. Handmade Pasta" />
+            </div>
+            <button type="button" class="mixer-submit-btn" id="mixerRunBtn">
+              <span>Blend &amp; Find Halfway</span>
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 8h9M9 4.5 12.5 8 9 11.5" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="sidebar-section-label">Our Date Ideas</div>
+        <div class="thread-list" id="threadList" role="list">
+          <!-- Populated by app.js -->
+        </div>
+
+        <!-- Saved Together Inline Overlay -->
+        <div class="saved-sheet" id="savedListBox" hidden>
+          <div class="saved-sheet-head">
+            <span>Saved Together</span>
+            <button type="button" class="icon-close-btn" id="closeSavedListBtn" aria-label="Close saved list">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </div>
+          <div class="saved-sheet-list" id="savedListItems"></div>
+        </div>
+      </aside>
+
+      <!-- CENTER PANE: Romantic Illustrated Pastel Map + Place Detail Card -->
+      <section class="pane pane-map" aria-label="Interactive Romantic Food Map">
+        <div class="map-hud-top">
+          <div class="map-status-pill">
+            <svg class="ui-icon hud-pin-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 14s4.5-4.1 4.5-7.75a4.5 4.5 0 1 0-9 0C3.5 9.9 8 14 8 14Z" />
+              <circle cx="8" cy="6.25" r="1.5" />
+            </svg>
+            <span id="mapQueryPill">Daikanyama &amp; Nakameguro · Matcha &amp; Ramen</span>
+            <span class="hud-meta-pill tabular" id="activeSourcesBadge">5 sources</span>
+          </div>
+
+          <div class="map-hud-actions">
+            <button type="button" class="map-tool-btn" id="recenterMapBtn" title="Center on halfway point" aria-label="Center on halfway point">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="4.5" />
+                <path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" />
+              </svg>
+            </button>
+            <button type="button" class="map-tool-btn" id="toggleSavedOnlyBtn" title="Show Saved Together spots" aria-label="Show Saved Together spots">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 13.4s-4.75-3.1-5.65-6.05a3.35 3.35 0 0 1 5.65-3.3 3.35 3.35 0 0 1 5.65 3.3C12.75 10.3 8 13.4 8 13.4Z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="map-stage" id="desktopMapViewport">
+          <div class="map-canvas" id="desktopMapCanvas">
+            <!-- Romantic Pastel Illustrated Cartography -->
+            <svg class="cartography-svg" viewBox="0 0 960 680" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect width="960" height="680" class="cart-land" />
+
+              <!-- Soft Cozy City Parcels -->
+              <g class="cart-parcels">
+                <rect x="64" y="54" width="110" height="72" rx="10" />
+                <rect x="206" y="48" width="124" height="78" rx="10" />
+                <rect x="364" y="54" width="104" height="68" rx="10" />
+                <rect x="524" y="64" width="120" height="76" rx="10" />
+                <rect x="676" y="54" width="138" height="82" rx="10" />
+                <rect x="220" y="182" width="114" height="86" rx="10" />
+                <rect x="368" y="182" width="116" height="84" rx="10" />
+                <rect x="530" y="186" width="110" height="82" rx="10" />
+                <rect x="676" y="184" width="124" height="76" rx="10" />
+                <rect x="74" y="316" width="112" height="82" rx="10" />
+                <rect x="218" y="308" width="122" height="78" rx="10" />
+                <rect x="536" y="312" width="116" height="88" rx="10" />
+                <rect x="686" y="310" width="118" height="76" rx="10" />
+                <rect x="216" y="458" width="126" height="90" rx="10" />
+                <rect x="378" y="468" width="118" height="86" rx="10" />
+                <rect x="538" y="464" width="114" height="84" rx="10" />
+              </g>
+
+              <!-- Soft Botanical Park Polygons -->
+              <path d="M26 154 C62 128, 152 132, 184 182 C202 224, 174 276, 118 286 C56 296, 18 242, 26 154 Z" class="cart-park" />
+              <path d="M684 426 C748 394, 854 406, 902 464 C934 516, 906 604, 824 624 C746 638, 672 588, 666 512 C662 472, 668 442, 684 426 Z" class="cart-park" />
+              <path d="M402 84 C432 62, 488 64, 510 92 C522 114, 502 146, 466 150 C424 154, 386 120, 402 84 Z" class="cart-park" />
+
+              <!-- Gentle Park Canopy Clusters -->
+              <g class="cart-foliage">
+                <circle cx="82" cy="196" r="12" />
+                <circle cx="116" cy="212" r="9" />
+                <circle cx="144" cy="186" r="10" />
+                <circle cx="752" cy="492" r="12" />
+                <circle cx="792" cy="516" r="10" />
+                <circle cx="834" cy="488" r="11" />
+                <circle cx="454" cy="108" r="9" />
+              </g>
+
+              <!-- Organic Canal / River -->
+              <path d="M-30 472 C110 426, 224 468, 356 416 C486 364, 558 278, 704 268 C816 260, 892 288, 990 256" fill="none" class="cart-water-shore" stroke-width="48" stroke-linecap="round" />
+              <path d="M-30 472 C110 426, 224 468, 356 416 C486 364, 558 278, 704 268 C816 260, 892 288, 990 256" fill="none" class="cart-water" stroke-width="38" stroke-linecap="round" />
+
+              <!-- Tier 3: Fine Side Streets -->
+              <g class="cart-street-minor" fill="none" stroke-width="5" stroke-linecap="round">
+                <path d="M0 96 L960 96" />
+                <path d="M0 246 L960 238" />
+                <path d="M0 368 L960 360" />
+                <path d="M0 532 L960 546" />
+                <path d="M126 0 L132 680" />
+                <path d="M286 0 L282 680" />
+                <path d="M432 0 L440 680" />
+                <path d="M598 0 L592 680" />
+                <path d="M786 0 L778 680" />
+              </g>
+
+              <!-- Tier 2: Crisp Warm Avenues -->
+              <g class="cart-street-casing" fill="none" stroke-width="14" stroke-linecap="round">
+                <path d="M0 162 Q320 168 640 156 T960 164" />
+                <path d="M196 0 Q208 320 194 680" />
+                <path d="M660 0 Q654 310 668 680" />
+                <path d="M0 426 Q340 416 660 434 T960 420" />
+              </g>
+              <g class="cart-street-main" fill="none" stroke-width="10" stroke-linecap="round">
+                <path d="M0 162 Q320 168 640 156 T960 164" />
+                <path d="M196 0 Q208 320 194 680" />
+                <path d="M660 0 Q654 310 668 680" />
+                <path d="M0 426 Q340 416 660 434 T960 420" />
+              </g>
+
+              <!-- Tier 1: Boulevard with Soft Peach-Cream Casing -->
+              <path d="M502 0 Q494 310 518 680" fill="none" class="cart-highway-casing" stroke-width="20" />
+              <path d="M502 0 Q494 310 518 680" fill="none" class="cart-highway-fill" stroke-width="14" />
+
+              <!-- Footbridges -->
+              <rect x="488" y="330" width="28" height="36" rx="5" class="cart-bridge" transform="rotate(-14 502 348)" />
+              <rect x="649" y="252" width="22" height="32" rx="5" class="cart-bridge" transform="rotate(-4 660 268)" />
+
+              <!-- Soft Sakura Blossom Clusters along Meguro Canal -->
+              <g class="cart-sakura">
+                <circle cx="238" cy="422" r="9" class="sakura-outer" />
+                <circle cx="244" cy="418" r="5" class="sakura-inner" />
+                <circle cx="286" cy="408" r="8" class="sakura-outer" />
+                <circle cx="292" cy="404" r="4.5" class="sakura-inner" />
+                <circle cx="384" cy="368" r="10" class="sakura-outer" />
+                <circle cx="390" cy="363" r="5.5" class="sakura-inner" />
+                <circle cx="436" cy="340" r="8.5" class="sakura-outer" />
+                <circle cx="442" cy="336" r="4.5" class="sakura-inner" />
+                <circle cx="566" cy="272" r="9.5" class="sakura-outer" />
+                <circle cx="572" cy="268" r="5" class="sakura-inner" />
+                <circle cx="624" cy="244" r="8.5" class="sakura-outer" />
+                <circle cx="630" cy="240" r="4.5" class="sakura-inner" />
+                <circle cx="718" cy="240" r="9" class="sakura-outer" />
+                <circle cx="724" cy="236" r="5" class="sakura-inner" />
+              </g>
+
+              <!-- Gentle Dashed Couple Walking Path: You -> Halfway -> Me -->
+              <path d="M254 176 Q348 214 446 278 Q506 312 560 286" fill="none" class="couple-walk-path" stroke-width="2.2" stroke-dasharray="5 6" stroke-linecap="round" />
+              <g class="couple-home-node">
+                <circle cx="254" cy="176" r="8.5" class="home-node-halo" />
+                <circle cx="254" cy="176" r="4" class="home-node-dot" />
+                <text x="254" y="196" text-anchor="middle" class="home-node-label">You</text>
+              </g>
+              <g class="couple-home-node">
+                <circle cx="560" cy="286" r="8.5" class="home-node-halo is-partner" />
+                <circle cx="560" cy="286" r="4" class="home-node-dot is-partner" />
+                <text x="560" y="306" text-anchor="middle" class="home-node-label">Me</text>
+              </g>
+
+              <!-- Neighborhood Labels -->
+              <text x="232" y="136" class="cart-district">DAIKANYAMA</text>
+              <text x="536" y="204" class="cart-district">NAKAMEGURO</text>
+              <text x="674" y="356" class="cart-district">EBISU</text>
+              <text x="64" y="256" class="cart-park-label">Saigoyama Park</text>
+              <text x="678" y="544" class="cart-park-label">Ebisu Gardens</text>
+              <text x="302" y="428" class="cart-water-label">Meguro Canal</text>
+
+              <!-- Transit Station Markers -->
+              <g class="cart-station">
+                <circle cx="198" cy="162" r="4.5" class="station-dot" />
+                <text x="210" y="154" class="station-label">Daikanyama Stn</text>
+                <circle cx="500" cy="236" r="4.5" class="station-dot" />
+                <text x="512" y="232" class="station-label">Nakameguro Stn</text>
+                <circle cx="660" cy="430" r="4.5" class="station-dot" />
+                <text x="670" y="424" class="station-label">Ebisu Stn</text>
+              </g>
+            </svg>
+
+            <!-- Glowing Blush Heart-Compass Midpoint -->
+            <div class="midpoint-marker" style="left: 45%; top: 41%;" title="Halfway for us">
+              <span class="midpoint-ring" aria-hidden="true"></span>
+              <span class="midpoint-heart-badge" aria-hidden="true">
+                <svg viewBox="0 0 16 16" fill="currentColor" width="11" height="11">
+                  <path d="M8 13.4s-4.75-3.1-5.65-6.05a3.35 3.35 0 0 1 5.65-3.3 3.35 3.35 0 0 1 5.65 3.3C12.75 10.3 8 13.4 8 13.4Z"/>
+                </svg>
+              </span>
+              <span class="midpoint-tag tabular">Halfway for us · 12 min</span>
+            </div>
+
+            <!-- Pillowy Culinary Pins Layer -->
+            <div class="pins-layer" id="desktopMapPins"></div>
+          </div>
+        </div>
+
+        <!-- Floating Boutique Place Detail Card -->
+        <article class="place-detail-card" id="desktopPlaceCard" aria-live="polite">
+          <!-- Populated dynamically by app.js -->
+        </article>
+      </section>
+
+      <!-- RIGHT PANE: Ask Together AI Chatbox -->
+      <aside class="pane pane-concierge" aria-label="Ask Together AI Chat">
+        <div class="concierge-header">
+          <div class="concierge-head-top">
+            <h2 class="pane-heading">Ask Together</h2>
+            <div class="concierge-head-actions">
+              <button type="button" class="invite-pill-btn" id="openInviteTableBtn" aria-label="Invite partner to table">
+                <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="6.25" cy="5.5" r="2.25" />
+                  <path d="M2.25 13a4 4 0 0 1 8 0M12.25 5.5v4M10.25 7.5h4" />
+                </svg>
+                <span>Invite</span>
+              </button>
+              <div class="model-switcher-wrap">
+                <button type="button" class="model-pill" id="desktopModelPill" aria-expanded="false">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  <span id="desktopModelName">Gemini 2.5</span>
+                  <svg class="ui-icon chevron-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4.5 6.5 8 10l3.5-3.5" />
+                  </svg>
+                </button>
+                <div class="model-popover" id="modelDropdown" hidden></div>
+              </div>
+            </div>
+          </div>
+          <div class="presence-bar" id="desktopPresenceBar" aria-live="polite">
+            <!-- Populated by app.js -->
+          </div>
+        </div>
+
+        <div class="chat-feed" id="desktopChatMessages">
+          <!-- Populated by app.js -->
+        </div>
+
+        <div class="suggestion-strip">
+          <div class="suggestion-scroll" id="desktopPromptChips">
+            <button type="button" class="suggestion-chip" data-prompt="Cozy ramen under $25">Cozy ramen under $25</button>
+            <button type="button" class="suggestion-chip" data-prompt="Xiaohongshu matcha cafe">Xiaohongshu matcha cafe</button>
+            <button type="button" class="suggestion-chip" data-prompt="I want spicy Thai, they want pasta">Spicy Thai + Pasta</button>
+            <button type="button" class="suggestion-chip" data-prompt="Candlelit rooftop bistro">Candlelit bistro</button>
+          </div>
+        </div>
+
+        <form class="composer-bar" id="desktopChatForm">
+          <input
+            type="text"
+            id="desktopChatInput"
+            class="composer-input"
+            placeholder="Share a craving, cozy mood, or paste a spot link..."
+            autocomplete="off"
+          />
+          <button type="submit" class="composer-send" aria-label="Send message">
+            <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 12.5V3.5M4.25 7.25 8 3.5l3.75 3.75" />
+            </svg>
+          </button>
+        </form>
+      </aside>
+    </section>
+
+    <!-- ==================== iOS MOBILE PREVIEW FRAME ==================== -->
+    <section class="mobile-stage" id="mobileStage" hidden aria-label="iOS Mobile Preview">
+      <div class="iphone-device">
+        <!-- Minimal iOS Status Bar + Dynamic Island -->
+        <div class="ios-status-bar">
+          <span class="ios-clock tabular">9:41</span>
+          <div class="dynamic-island" aria-hidden="true">
+            <span class="island-lens"></span>
+          </div>
+          <div class="ios-sys-icons" aria-hidden="true">
+            <svg width="14" height="10" viewBox="0 0 14 10" fill="currentColor">
+              <rect x="0" y="6" width="2.2" height="4" rx="0.6" />
+              <rect x="3.5" y="4.2" width="2.2" height="5.8" rx="0.6" />
+              <rect x="7" y="2.2" width="2.2" height="7.8" rx="0.6" />
+              <rect x="10.5" y="0" width="2.2" height="10" rx="0.6" />
+            </svg>
+            <svg width="20" height="10" viewBox="0 0 20 10" fill="none">
+              <rect x="0.75" y="0.75" width="16.5" height="8.5" rx="2.2" stroke="currentColor" stroke-width="1.2" />
+              <rect x="2.5" y="2.5" width="12.5" height="5" rx="1" fill="currentColor" />
+              <path d="M18.5 3.5v3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+          </div>
+        </div>
+
+        <!-- Full-Bleed iOS App Screen -->
+        <div class="ios-screen">
+          <!-- Floating Translucent Header -->
+          <div class="ios-top-bar">
+            <button type="button" class="ios-round-btn" id="iosHistoryBtn" aria-label="Open Our Date Ideas">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M2.75 4.75h10.5M2.75 8h7.5M2.75 11.25h10.5" />
+              </svg>
+            </button>
+            <button type="button" class="ios-search-bar" id="iosSearchFocusBtn">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="7.25" cy="7.25" r="4.5" />
+                <path d="m10.75 10.75 2.75 2.75" />
+              </svg>
+              <span id="iosSearchLabel">Friday Matcha &amp; Ramen</span>
+            </button>
+            <button type="button" class="ios-round-btn" id="iosSettingsBtn" aria-label="Open settings">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2.5 4.5h11M2.5 11.5h11" />
+                <circle cx="5.5" cy="4.5" r="1.5" fill="var(--surface-card)" />
+                <circle cx="10.5" cy="11.5" r="1.5" fill="var(--surface-card)" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Full-Bleed iOS Romantic Pastel Map -->
+          <div class="ios-map-canvas">
+            <svg class="cartography-svg" viewBox="0 0 960 680" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <rect width="960" height="680" class="cart-land" />
+              <g class="cart-parcels">
+                <rect x="220" y="54" width="124" height="78" rx="10" />
+                <rect x="374" y="54" width="110" height="74" rx="10" />
+                <rect x="524" y="64" width="120" height="76" rx="10" />
+                <rect x="220" y="182" width="114" height="86" rx="10" />
+                <rect x="530" y="186" width="110" height="82" rx="10" />
+              </g>
+              <path d="M26 154 C62 128, 152 132, 184 182 C202 224, 174 276, 118 286 C56 296, 18 242, 26 154 Z" class="cart-park" />
+              <path d="M402 84 C432 62, 488 64, 510 92 C522 114, 502 146, 466 150 C424 154, 386 120, 402 84 Z" class="cart-park" />
+              <path d="M-30 472 C110 426, 224 468, 356 416 C486 364, 558 278, 704 268 C816 260, 892 288, 990 256" fill="none" class="cart-water-shore" stroke-width="48" stroke-linecap="round" />
+              <path d="M-30 472 C110 426, 224 468, 356 416 C486 364, 558 278, 704 268 C816 260, 892 288, 990 256" fill="none" class="cart-water" stroke-width="38" stroke-linecap="round" />
+              <g class="cart-street-minor" fill="none" stroke-width="5" stroke-linecap="round">
+                <path d="M0 96 L960 96" />
+                <path d="M0 246 L960 238" />
+                <path d="M286 0 L282 680" />
+                <path d="M598 0 L592 680" />
+              </g>
+              <g class="cart-street-casing" fill="none" stroke-width="14" stroke-linecap="round">
+                <path d="M0 162 Q320 168 640 156 T960 164" />
+                <path d="M196 0 Q208 320 194 680" />
+                <path d="M660 0 Q654 310 668 680" />
+              </g>
+              <g class="cart-street-main" fill="none" stroke-width="10" stroke-linecap="round">
+                <path d="M0 162 Q320 168 640 156 T960 164" />
+                <path d="M196 0 Q208 320 194 680" />
+                <path d="M660 0 Q654 310 668 680" />
+              </g>
+              <path d="M502 0 Q494 310 518 680" fill="none" class="cart-highway-casing" stroke-width="20" />
+              <path d="M502 0 Q494 310 518 680" fill="none" class="cart-highway-fill" stroke-width="14" />
+
+              <!-- Sakura Clusters inside iOS Portrait View -->
+              <g class="cart-sakura">
+                <circle cx="436" cy="340" r="8.5" class="sakura-outer" />
+                <circle cx="442" cy="336" r="4.5" class="sakura-inner" />
+                <circle cx="566" cy="272" r="9" class="sakura-outer" />
+                <circle cx="572" cy="268" r="4.5" class="sakura-inner" />
+                <circle cx="620" cy="246" r="8" class="sakura-outer" />
+              </g>
+
+              <!-- Curved Dashed Couple Path inside iOS Portrait View -->
+              <path d="M354 194 Q416 176 480 190 Q544 204 606 194" fill="none" class="couple-walk-path" stroke-width="2" stroke-dasharray="4 5" stroke-linecap="round" />
+              <g class="couple-home-node">
+                <circle cx="354" cy="194" r="7.5" class="home-node-halo" />
+                <circle cx="354" cy="194" r="3.5" class="home-node-dot" />
+                <text x="354" y="211" text-anchor="middle" class="home-node-label">You</text>
+              </g>
+              <g class="couple-home-node">
+                <circle cx="606" cy="194" r="7.5" class="home-node-halo is-partner" />
+                <circle cx="606" cy="194" r="3.5" class="home-node-dot is-partner" />
+                <text x="606" y="211" text-anchor="middle" class="home-node-label">Me</text>
+              </g>
+
+              <text x="480" y="106" text-anchor="middle" class="cart-district">DAIKANYAMA</text>
+              <text x="480" y="246" text-anchor="middle" class="cart-district">NAKAMEGURO</text>
+            </svg>
+
+            <!-- Non-overlapping iOS Heart-Compass Midpoint -->
+            <div class="midpoint-marker" style="left: 50%; top: 28%;">
+              <span class="midpoint-ring" aria-hidden="true"></span>
+              <span class="midpoint-heart-badge" aria-hidden="true">
+                <svg viewBox="0 0 16 16" fill="currentColor" width="11" height="11">
+                  <path d="M8 13.4s-4.75-3.1-5.65-6.05a3.35 3.35 0 0 1 5.65-3.3 3.35 3.35 0 0 1 5.65 3.3C12.75 10.3 8 13.4 8 13.4Z"/>
+                </svg>
+              </span>
+              <span class="midpoint-tag tabular">Halfway for us · 12 min</span>
+            </div>
+
+            <div class="pins-layer" id="iosMapPins"></div>
+          </div>
+
+          <!-- iOS Slide-Over History Drawer -->
+          <div class="ios-drawer-scrim" id="iosDrawerBackdrop" hidden></div>
+          <aside class="ios-drawer" id="iosHistoryDrawer" aria-label="Our Date Ideas">
+            <div class="ios-drawer-head">
+              <h3>Our Date Ideas</h3>
+              <button type="button" class="icon-close-btn" id="iosCloseDrawerBtn" aria-label="Close history">
+                <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4l-8 8" />
+                </svg>
+              </button>
+            </div>
+            <button type="button" class="new-thread-btn" id="iosNewChatBtn">
+              <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 3.25v9.5M3.25 8h9.5" />
+              </svg>
+              <span>New Date Idea</span>
+            </button>
+            <div class="ios-saved-summary">
+              <svg class="ui-icon heart-icon" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 13.4s-4.75-3.1-5.65-6.05a3.35 3.35 0 0 1 5.65-3.3 3.35 3.35 0 0 1 5.65 3.3C12.75 10.3 8 13.4 8 13.4Z" />
+              </svg>
+              <span id="iosSavedCount" class="tabular">2 Saved Together</span>
+            </div>
+            <div class="thread-list" id="iosThreadList"></div>
+          </aside>
+
+          <!-- iOS Expandable Bottom Sheet -->
+          <section class="ios-sheet" id="iosBottomSheet" data-sheet-state="half" aria-label="Place Details and Ask Together">
+            <button type="button" class="ios-sheet-grabber-btn" id="iosSheetToggleBtn" aria-label="Resize bottom sheet">
+              <span class="ios-sheet-grabber"></span>
+            </button>
+
+            <div class="ios-sheet-nav">
+              <div class="segmented segmented-compact">
+                <button type="button" class="seg-btn is-active" data-ios-tab="place">Spot</button>
+                <button type="button" class="seg-btn" data-ios-tab="chat">Ask Together · <span id="iosModelTag">Gemini</span></button>
+              </div>
+              <button type="button" class="ios-resize-btn" id="iosExpandLabel">Expand</button>
+            </div>
+
+            <div class="ios-sheet-body">
+              <div class="ios-pane" id="iosPlacePane">
+                <div class="ios-place-inner" id="iosPlaceCardBody"></div>
+              </div>
+
+              <div class="ios-pane" id="iosChatPane" hidden>
+                <div class="ios-concierge-strip">
+                  <div class="presence-bar" id="iosPresenceBar"></div>
+                  <button type="button" class="invite-pill-btn invite-pill-sm" id="iosInviteTableBtn">
+                    <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="6.25" cy="5.5" r="2.25" />
+                      <path d="M2.25 13a4 4 0 0 1 8 0M12.25 5.5v4M10.25 7.5h4" />
+                    </svg>
+                    <span>Invite</span>
+                  </button>
+                </div>
+                <div class="ios-chat-feed" id="iosChatMessages"></div>
+                <div class="ios-chips-row" id="iosPromptChips">
+                  <button type="button" class="suggestion-chip" data-prompt="Cozy ramen under $25">Ramen under $25</button>
+                  <button type="button" class="suggestion-chip" data-prompt="Xiaohongshu matcha cafe">XHS matcha</button>
+                  <button type="button" class="suggestion-chip" data-prompt="I want spicy Thai, they want pasta">Thai + Pasta</button>
+                </div>
+                <form class="composer-bar ios-composer" id="iosChatForm">
+                  <input type="text" id="iosChatInput" class="composer-input" placeholder="Ask Together..." autocomplete="off" />
+                  <button type="submit" class="composer-send" aria-label="Send message">
+                    <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M8 12.5V3.5M4.25 7.25 8 3.5l3.75 3.75" />
+                    </svg>
+                  </button>
+                </form>
+              </div>
+            </div>
+          </section>
+
+          <div class="ios-home-bar" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== SETTINGS MODAL ==================== -->
+  <div class="modal-scrim" id="settingsModal" hidden role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal-surface">
+      <div class="modal-head">
+        <div>
+          <h2 id="settingsModalTitle" class="modal-title">Connections &amp; Taste Feeds</h2>
+          <p class="modal-subtitle">Choose which social food apps and AI helpers shape your map.</p>
+        </div>
+        <button type="button" class="icon-close-btn" id="closeSettingsBtn" aria-label="Close Settings">
+          <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-scroll">
+        <section class="settings-block">
+          <div class="settings-block-head">
+            <h3>Connected Social Apps</h3>
+            <span>Updates cross-referenced badges on every spot card</span>
+          </div>
+          <div class="social-grid" id="socialSettingsGrid"></div>
+        </section>
+
+        <section class="settings-block">
+          <div class="settings-block-head">
+            <h3>Connected AI Providers</h3>
+            <span>Bring your own key or OAuth; syncs with Ask Together</span>
+          </div>
+          <div class="ai-grid" id="aiSettingsGrid"></div>
+        </section>
+      </div>
+
+      <div class="modal-foot">
+        <span class="modal-footnote">Local-first prototype. Your keys stay safely in this browser.</span>
+        <button type="button" class="primary-btn" id="saveSettingsDoneBtn">Save &amp; Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TOGETHER POLL MODAL ==================== -->
+  <div class="modal-scrim" id="pollModal" hidden role="dialog" aria-modal="true" aria-labelledby="pollModalTitle">
+    <div class="modal-surface modal-surface-sm">
+      <div class="modal-head">
+        <div>
+          <h2 id="pollModalTitle" class="modal-title">Together Poll</h2>
+          <p class="modal-subtitle" id="pollPlaceSubtitle">See if you both love this spot before booking.</p>
+        </div>
+        <button type="button" class="icon-close-btn" id="closePollBtn" aria-label="Close Poll">
+          <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+      <div class="poll-content" id="pollBody"></div>
+    </div>
+  </div>
+
+  <!-- ==================== INVITE TO TABLE MODAL ==================== -->
+  <div class="modal-scrim" id="inviteTableModal" hidden role="dialog" aria-modal="true" aria-labelledby="inviteTableTitle">
+    <div class="modal-surface modal-surface-sm">
+      <div class="modal-head">
+        <div>
+          <h2 id="inviteTableTitle" class="modal-title">Invite to Table</h2>
+          <p class="modal-subtitle">Plan this map and chat together — zero sign-up needed.</p>
+        </div>
+        <button type="button" class="icon-close-btn" id="closeInviteTableBtn" aria-label="Close Invite to Table">
+          <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="invite-table-body">
+        <div class="invite-field-group">
+          <span class="invite-field-label">Private Table Link</span>
+          <div class="copy-link-row">
+            <span class="mono-link-text" id="tableRoomLink">youandme.app/table/nakameguro-8k2m</span>
+            <button type="button" class="secondary-pill-btn" id="copyTableLinkBtn">Copy</button>
+          </div>
+        </div>
+
+        <div class="table-code-row">
+          <div>
+            <span class="invite-field-label">Table Code</span>
+            <div class="table-code-val tabular" id="tableRoomCode">YNM-482</div>
+          </div>
+          <button type="button" class="secondary-pill-btn" id="copyTableCodeBtn">Copy Code</button>
+        </div>
+
+        <div class="guest-perm-row">
+          <div>
+            <div class="guest-perm-title">Allow guest to prompt AI</div>
+            <div class="guest-perm-sub">Let your person ask for picks using your active model</div>
+          </div>
+          <label class="toggle-switch" aria-label="Allow guest to prompt AI">
+            <input type="checkbox" id="allowGuestAiToggle" checked />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+
+        <div class="invite-sim-box">
+          <p class="invite-sim-note">Preview a cozy 3-way planning moment with Maya joining live.</p>
+          <button type="button" class="primary-btn full-width-btn" id="simulatePartnerBtn">Simulate Partner Joining</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== KEEPSAKE DATE INVITE MODAL ==================== -->
+  <div class="modal-scrim" id="dateInviteModal" hidden role="dialog" aria-modal="true" aria-labelledby="dateInviteTitle">
+    <div class="modal-surface modal-surface-wide">
+      <div class="modal-head">
+        <div>
+          <h2 id="dateInviteTitle" class="modal-title">Send a Date Invite</h2>
+          <p class="modal-subtitle">Personalize a keepsake stationery card with instant RSVP and calendar export.</p>
+        </div>
+        <button type="button" class="icon-close-btn" id="closeDateInviteBtn" aria-label="Close Date Invite">
+          <svg class="ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="date-invite-grid">
+        <!-- Left: Compose Controls -->
+        <div class="invite-composer-col">
+          <div class="form-field">
+            <label for="inviteVenueSelect">Venue</label>
+            <select id="inviteVenueSelect" class="editorial-select"></select>
+          </div>
+
+          <div class="form-field">
+            <label for="inviteGuestInput">Invited Guest</label>
+            <input type="text" id="inviteGuestInput" class="editorial-input" value="Maya" placeholder="Your person or bestie" />
+          </div>
+
+          <div class="form-row-2">
+            <div class="form-field">
+              <label for="inviteDateInput">Date</label>
+              <input type="date" id="inviteDateInput" class="editorial-input tabular" value="2026-12-18" />
+            </div>
+            <div class="form-field">
+              <label for="inviteTimeInput">Time</label>
+              <input type="time" id="inviteTimeInput" class="editorial-input tabular" value="19:30" />
+            </div>
+          </div>
+
+          <div class="form-field">
+            <span class="field-caption">Date Mood</span>
+            <div class="vibe-pills" id="inviteVibePills" role="group" aria-label="Date mood">
+              <button type="button" class="vibe-pill is-active" data-vibe="Dinner &amp; canal walk">Dinner &amp; canal walk</button>
+              <button type="button" class="vibe-pill" data-vibe="Sunday matcha">Sunday matcha</button>
+              <button type="button" class="vibe-pill" data-vibe="Late-night ramen">Late-night ramen</button>
+              <button type="button" class="vibe-pill" data-vibe="Anniversary table">Anniversary table</button>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="inviteNoteInput">Little Note</label>
+            <textarea id="inviteNoteInput" class="editorial-textarea" rows="3" placeholder="Write something sweet...">Thought we could unwind by the canal and walk over for stone-milled matcha afterward.</textarea>
+          </div>
+
+          <div class="invite-export-actions">
+            <button type="button" class="primary-btn" id="copyDateInviteLinkBtn">Copy Invite Link</button>
+            <button type="button" class="secondary-pill-btn" id="downloadIcsBtn">Download .ics</button>
+          </div>
+        </div>
+
+        <!-- Right: Live Keepsake Stationery Card Preview -->
+        <div class="invite-preview-col">
+          <div class="preview-kicker">Keepsake Stationery Preview</div>
+          <div class="stationery-card" id="dateInvitePreview" aria-live="polite">
+            <!-- Populated live by app.js -->
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Soft Warm Status Toast -->
+  <div class="status-toast" id="cuteToast" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

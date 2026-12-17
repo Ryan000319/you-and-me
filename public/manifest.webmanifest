@@ -1,0 +1,20 @@
+{
+  "name": "You & Me — Dining Discovery for Two",
+  "short_name": "You & Me",
+  "description": "Cozy AI dining discovery for couples and friends across Google Maps, Xiaohongshu, TikTok, Instagram, and Facebook.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#FFF7F5",
+  "theme_color": "#FFF7F5",
+  "categories": ["food", "lifestyle", "social"],
+  "icons": [
+    {
+      "src": "/images/brand-emblem.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

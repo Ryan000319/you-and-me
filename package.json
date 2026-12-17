@@ -1,0 +1,36 @@
+{
+  "name": "you-and-me-pwa",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "You & Me — Cozy AI dining discovery PWA for couples and friends",
+  "scripts": {
+    "dev": "node ./node_modules/vite/bin/vite.js",
+    "build": "node ./node_modules/vite/bin/vite.js build",
+    "preview": "node ./node_modules/vite/bin/vite.js preview",
+    "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
+    "test": "node ./node_modules/vitest/vitest.mjs run",
+    "cf:dev": "node ./node_modules/wrangler/bin/wrangler.js pages dev dist",
+    "cf:deploy": "node ./node_modules/wrangler/bin/wrangler.js pages deploy dist --project-name you-and-me"
+  },
+  "dependencies": {
+    "@fontsource/fraunces": "latest",
+    "@fontsource/fredoka": "latest",
+    "@fontsource/m-plus-rounded-1c": "latest",
+    "@fontsource/nunito": "latest",
+    "@fontsource/quicksand": "latest",
+    "lucide-react": "latest",
+    "maplibre-gl": "latest",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.0",
+    "vite": "^6.2.0",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.175.0"
+  }
+}
