@@ -129,13 +129,14 @@ export function loadSettings(): AppSettings {
   }
 
   const RETIRED_MODEL_MIGRATIONS: Record<string, string> = {
+    'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+    'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
     'claude-3-5-sonnet-latest': 'claude-sonnet-4-5',
     'claude-3-5-haiku-latest': 'claude-haiku-4-5',
     'Smart Instant Mode': 'Live Map Search',
   };
 
   const LEGACY_UNCONFIGURED_DEFAULTS: Partial<Record<AiProviderKey, Record<string, string>>> = {
-    gemini: { 'gemini-2.5-flash': 'gemini-3.5-flash-lite' },
     openrouter: { 'google/gemini-2.5-flash': 'openrouter/free' },
   };
 

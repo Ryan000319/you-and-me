@@ -83,16 +83,17 @@ export const PROVIDER_META: Record<AiProviderKey, ProviderMeta> = {
     shortLabel: 'Gemini',
     badge: 'Free Tier Key',
     description:
-      'Use your own free Google AI Studio key. Defaults to gemini-3.5-flash-lite (Free Tier) and auto-enables Search Grounding when your plan allows.',
-    docsUrl: 'https://aistudio.google.com/app/api-keys',
-    keyPlaceholder: 'AIzaSy...',
+      'Use your own free Google AI Studio key. Supports new AQ. Auth keys and AIza keys with gemini-3.5-flash-lite (Free Tier).',
+    docsUrl: 'https://aistudio.google.com/api-keys',
+    keyPlaceholder: 'AQ.... or AIzaSy...',
     requiresKey: true,
     defaultModel: 'gemini-3.5-flash-lite',
     suggestedModels: [
       'gemini-3.5-flash-lite',
       'gemini-3.8-flash',
       'gemini-3.6-flash',
-      'gemini-2.5-flash',
+      'gemini-3.7-flash',
+      'gemini-4-hydrogen',
     ],
   },
   openrouter: {
@@ -1610,48 +1611,39 @@ async function callGeminiWithGrounding(
   timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
   const requestedModel = model || 'gemini-3.5-flash-lite';
+  const cleanKey = apiKey.trim();
   const buildEndpoint = (targetModel: string) =>
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
 
-  const buildBody = (withTools: boolean) =>
-    JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemInstruction }],
+  const requestBody = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: systemInstruction }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: userPrompt }],
       },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: userPrompt }],
-        },
-      ],
-      ...(withTools ? { tools: [{ google_search: {} }] } : {}),
-      generationConfig: {
-        temperature: 0.4,
-      },
-    });
+    ],
+  });
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-goog-api-key': cleanKey,
+  };
 
   let response = await fetchWithTimeout(buildEndpoint(requestedModel), timeoutMs, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: buildBody(true),
+    headers,
+    body: requestBody,
   });
 
-  // Free-tier keys or some models reject or rate-limit google_search grounding (400 / 403 / 429).
-  // Retry once cleanly without tools (never retry on 401 invalid API key).
-  if (response.status === 400 || response.status === 403 || response.status === 429) {
-    response = await fetchWithTimeout(buildEndpoint(requestedModel), timeoutMs, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: buildBody(false),
-    });
-  }
-
-  // If the selected model ID is retired/not found, retry once cleanly on gemini-3.5-flash-lite.
+  // If the selected model ID is retired/not found (e.g. gemini-2.5-flash), retry cleanly on gemini-3.5-flash-lite.
   if (response.status === 404 && requestedModel !== 'gemini-3.5-flash-lite') {
     response = await fetchWithTimeout(buildEndpoint('gemini-3.5-flash-lite'), timeoutMs, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: buildBody(false),
+      headers,
+      body: requestBody,
     });
   }
 
@@ -1938,9 +1930,15 @@ export async function fetchProviderModels(
   try {
     if (provider === 'gemini') {
       const res = await fetchWithTimeout(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+        'https://generativelanguage.googleapis.com/v1beta/models',
         10000,
-        { method: 'GET', headers: { Accept: 'application/json' } },
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+        },
       );
       if (!res.ok) {
         const txt = await res.text().catch(() => '');
@@ -1963,16 +1961,23 @@ export async function fetchProviderModels(
             m.supportedGenerationMethods?.includes('generateContent'),
         )
         .map((m) => m.name!.replace(/^models\//, ''))
-        .filter((id) => id.includes('gemini') && !id.includes('embedding') && !id.includes('tts'));
+        .filter(
+          (id) =>
+            id.includes('gemini') &&
+            !/embedding|tts|image|transcribe|omni|robotics|computer-use|nano-banana|gemini-2\.5|gemini-2\.0/i.test(
+              id,
+            ),
+        );
 
       ids.sort((a, b) => {
         const score = (id: string) =>
-          (id.includes('gemini-3') ? 30 : id.includes('gemini-2.5') ? 20 : 0) +
+          (id === 'gemini-3.5-flash-lite' ? 100 : 0) +
+          (id.includes('gemini-4') ? 40 : id.includes('gemini-3') ? 30 : 0) +
           (id.includes('flash') ? 10 : 0);
         return score(b) - score(a);
       });
 
-      const merged = Array.from(new Set([...ids.slice(0, 20), ...meta.suggestedModels]));
+      const merged = Array.from(new Set([...meta.suggestedModels, ...ids.slice(0, 16)]));
       return {
         ok: true,
         models: merged,
@@ -2113,7 +2118,7 @@ export async function fetchProviderModels(
 export async function testProviderConnection(
   provider: AiProviderKey,
   settings: AppSettings,
-): Promise<{ ok: boolean; message: string; latencyMs: number }> {
+): Promise<{ ok: boolean; message: string; latencyMs: number; resolvedModel?: string }> {
   const startedAt = Date.now();
   const meta = PROVIDER_META[provider] || PROVIDER_META.demo;
 
@@ -2141,15 +2146,34 @@ export async function testProviderConnection(
 
   try {
     if (provider === 'gemini') {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-      const res = await fetchWithTimeout(endpoint, 12000, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
-          generationConfig: { maxOutputTokens: 64, temperature: 0 },
-        }),
-      });
+      const cleanKey = apiKey.trim();
+      const pingModel = (targetModel: string) =>
+        fetchWithTimeout(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`,
+          12000,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': cleanKey,
+            },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
+              generationConfig: { maxOutputTokens: 64 },
+            }),
+          },
+        );
+
+      let testedModel = model;
+      let res = await pingModel(testedModel);
+      let switched = false;
+
+      if (res.status === 404 && testedModel !== 'gemini-3.5-flash-lite') {
+        testedModel = 'gemini-3.5-flash-lite';
+        switched = true;
+        res = await pingModel(testedModel);
+      }
+
       if (!res.ok) {
         const txt = await res.text().catch(() => '');
         return {
@@ -2160,8 +2184,11 @@ export async function testProviderConnection(
       }
       return {
         ok: true,
-        message: `Verified (${model})`,
+        message: switched
+          ? `Verified (switched to ${testedModel})`
+          : `Verified (${testedModel})`,
         latencyMs: Date.now() - startedAt,
+        resolvedModel: testedModel,
       };
     }
 
@@ -2436,7 +2463,7 @@ export async function runDiscoveryQuery(
   const isRealProvider = provider !== 'demo';
   const hasCredentials = isProviderConfigured(provider, settings);
 
-  if (!isRealProvider) {
+  if (!isRealProvider || (provider === 'gemini' && hasCredentials)) {
     const searchCenter = effectiveLocation ?? {
       label: 'Nakameguro',
       city: 'Tokyo',

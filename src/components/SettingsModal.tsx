@@ -133,7 +133,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onUpdateSettings(nextSettings);
     setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
 
-    if (provider === 'gemini' && trimmed.startsWith('AIza') && trimmed.length >= 30) {
+    if (
+      provider === 'gemini' &&
+      (trimmed.startsWith('AQ.') || trimmed.startsWith('AIza')) &&
+      trimmed.length >= 25
+    ) {
       void handleTestProvider('gemini', nextSettings);
       void handleFetchModels('gemini', nextSettings);
     }
@@ -209,12 +213,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }));
     try {
       const result = await testProviderConnection(provider, activeSettings);
+      if (
+        result.ok &&
+        result.resolvedModel &&
+        activeSettings.providerModels[provider] !== result.resolvedModel
+      ) {
+        onUpdateSettings({
+          ...activeSettings,
+          providerModels: {
+            ...activeSettings.providerModels,
+            [provider]: result.resolvedModel,
+          },
+        });
+      }
       setProviderTests((prev) => ({
         ...prev,
         [provider]: {
           status: result.ok ? 'ok' : 'error',
           message: result.ok
-            ? `Verified (${result.latencyMs}ms)`
+            ? `${result.message} · ${result.latencyMs}ms`
             : result.message,
           latencyMs: result.latencyMs,
         },

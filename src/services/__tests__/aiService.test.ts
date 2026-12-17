@@ -126,17 +126,26 @@ describe('aiService', () => {
     expect(missingKeyCheck.message).toContain('API key');
   });
 
-  it('retries Gemini without google_search tools when free-tier grounding returns 403', async () => {
+  it('sends AQ. Auth key in x-goog-api-key header and falls back to gemini-3.5-flash-lite on 404', async () => {
+    let geminiAttempt = 0;
     const fetchMock = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({ error: { message: 'Search grounding requires billing.' } }),
-          { status: 403, headers: { 'Content-Type': 'application/json' } },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (!url.includes('generativelanguage.googleapis.com')) {
+          return new Response(JSON.stringify({ elements: [], features: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        geminiAttempt += 1;
+        if (geminiAttempt === 1) {
+          return new Response(
+            JSON.stringify({ error: { message: 'models/gemini-2.5-flash is no longer available' } }),
+            { status: 404, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(
           JSON.stringify({
             candidates: [
               {
@@ -167,14 +176,14 @@ describe('aiService', () => {
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
-        ),
-      );
+        );
+      });
 
     const geminiSettings: AppSettings = {
       ...DEFAULT_SETTINGS,
       activeProvider: 'gemini',
-      providerKeys: { gemini: 'AIzaSyValidFreeTierKey123' },
-      providerModels: { ...DEFAULT_SETTINGS.providerModels, gemini: 'gemini-3.5-flash-lite' },
+      providerKeys: { gemini: 'AQ.FakeTestKey1234567890abcdef' },
+      providerModels: { ...DEFAULT_SETTINGS.providerModels, gemini: 'gemini-2.5-flash' },
     };
 
     const result = await runDiscoveryQuery({
@@ -185,7 +194,15 @@ describe('aiService', () => {
       availablePlaces: SEED_PLACES,
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const geminiCalls = fetchMock.mock.calls.filter(([u]) =>
+      String(u).includes('generativelanguage.googleapis.com'),
+    );
+    expect(geminiCalls).toHaveLength(2);
+    const firstCallInit = geminiCalls[0]?.[1] as RequestInit | undefined;
+    const firstHeaders = firstCallInit?.headers as Record<string, string> | undefined;
+    expect(firstHeaders?.['x-goog-api-key']).toBe('AQ.FakeTestKey1234567890abcdef');
+    expect(String(geminiCalls[0]?.[0])).not.toContain('AQ.FakeTestKey');
+    expect(String(geminiCalls[1]?.[0])).toContain('gemini-3.5-flash-lite');
     expect(result.isError).toBeFalsy();
     expect(result.places[0].name).toBe('Kopi One');
     expect(result.replyText).toContain('Kopi One');
@@ -227,6 +244,9 @@ describe('aiService', () => {
             models: [
               { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
               { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-2.5-flash-image', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-nano-banana-3', supportedGenerationMethods: ['generateContent'] },
               { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
             ],
           }),
@@ -244,11 +264,14 @@ describe('aiService', () => {
 
     const geminiList = await fetchProviderModels('gemini', {
       ...DEFAULT_SETTINGS,
-      providerKeys: { gemini: 'AIzaSyTest12345' },
+      providerKeys: { gemini: 'AQ.FakeTestKey1234567890abcdef' },
     });
     expect(geminiList.ok).toBe(true);
     expect(geminiList.models).toContain('gemini-3.5-flash-lite');
     expect(geminiList.models).toContain('gemini-3.8-flash');
+    expect(geminiList.models).not.toContain('gemini-2.5-flash');
+    expect(geminiList.models).not.toContain('gemini-2.5-flash-image');
+    expect(geminiList.models).not.toContain('gemini-nano-banana-3');
     expect(geminiList.models).not.toContain('text-embedding-004');
 
     const ollamaList = await fetchProviderModels('ollama', DEFAULT_SETTINGS);
