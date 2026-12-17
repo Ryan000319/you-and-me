@@ -323,11 +323,9 @@ function buildOverpassQuery(
   craving: string,
 ): string {
   const q = craving.toLowerCase().trim();
-  const radius = q ? 2200 : 1500;
+  const radius = q ? 2800 : 2200;
   const latStr = lat.toFixed(5);
   const lngStr = lng.toFixed(5);
-
-  const radius = craving ? 2800 : 2200;
   let filter = '["amenity"~"^(restaurant|cafe|bakery|bar|fast_food)$"]["name"]';
 
   if (/coffee|cafe|espresso|latte|matcha|tea|boba/.test(q)) {
