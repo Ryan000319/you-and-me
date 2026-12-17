@@ -4,6 +4,7 @@ import type { AppSettings } from '../../types';
 import {
   extractCravingKeyword,
   extractExplicitLocationFromPrompt,
+  fetchProviderModels,
   parseJsonPayload,
   PROVIDER_META,
   resetRecentRecommendations,
@@ -123,5 +124,135 @@ describe('aiService', () => {
     const missingKeyCheck = await testProviderConnection('gemini', DEFAULT_SETTINGS);
     expect(missingKeyCheck.ok).toBe(false);
     expect(missingKeyCheck.message).toContain('API key');
+  });
+
+  it('retries Gemini without google_search tools when free-tier grounding returns 403', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ error: { message: 'Search grounding requires billing.' } }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        replyText: 'Try Kopi One for pour-over coffee.',
+                        suggestedTitle: 'Coffee Date',
+                        parsedTags: ['coffee'],
+                        places: [
+                          {
+                            name: 'Kopi One',
+                            neighborhood: 'Bangsar',
+                            city: 'Kuala Lumpur',
+                            address: 'Jalan Telawi, Bangsar',
+                            lat: 3.13,
+                            lng: 101.67,
+                            category: 'matcha',
+                            quote: 'Warm roastery tables.',
+                          },
+                        ],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const geminiSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      activeProvider: 'gemini',
+      providerKeys: { gemini: 'AIzaSyValidFreeTierKey123' },
+      providerModels: { ...DEFAULT_SETTINGS.providerModels, gemini: 'gemini-3.5-flash-lite' },
+    };
+
+    const result = await runDiscoveryQuery({
+      prompt: 'coffee spots',
+      enabledSources: ['maps'],
+      settings: geminiSettings,
+      history: [],
+      availablePlaces: SEED_PLACES,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.isError).toBeFalsy();
+    expect(result.places[0].name).toBe('Kopi One');
+    expect(result.replyText).toContain('Kopi One');
+  });
+
+  it('surfaces actionable openrouter/free guidance on HTTP 402 credits error', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: { message: 'Insufficient credits' } }), {
+        status: 402,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    const openRouterSettings: AppSettings = {
+      ...DEFAULT_SETTINGS,
+      activeProvider: 'openrouter',
+      providerKeys: { openrouter: 'sk-or-v1-test123' },
+      providerModels: { ...DEFAULT_SETTINGS.providerModels, openrouter: 'openai/gpt-4o-mini' },
+    };
+
+    const result = await runDiscoveryQuery({
+      prompt: 'ramen',
+      enabledSources: ['maps'],
+      settings: openRouterSettings,
+      history: [],
+      availablePlaces: SEED_PLACES,
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.replyText).toContain('402');
+    expect(result.replyText).toContain('openrouter/free');
+  });
+
+  it('fetches live model lists cleanly for Gemini and Ollama', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            models: [
+              { name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            models: [{ name: 'qwen2.5:14b' }, { name: 'llama3.2:latest' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    const geminiList = await fetchProviderModels('gemini', {
+      ...DEFAULT_SETTINGS,
+      providerKeys: { gemini: 'AIzaSyTest12345' },
+    });
+    expect(geminiList.ok).toBe(true);
+    expect(geminiList.models).toContain('gemini-3.5-flash-lite');
+    expect(geminiList.models).toContain('gemini-3.8-flash');
+    expect(geminiList.models).not.toContain('text-embedding-004');
+
+    const ollamaList = await fetchProviderModels('ollama', DEFAULT_SETTINGS);
+    expect(ollamaList.ok).toBe(true);
+    expect(ollamaList.models[0]).toBe('qwen2.5:14b');
   });
 });

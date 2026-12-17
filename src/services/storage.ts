@@ -128,6 +128,12 @@ export function loadSettings(): AppSettings {
     }
   }
 
+  const RETIRED_MODEL_MIGRATIONS: Record<string, string> = {
+    'claude-3-5-sonnet-latest': 'claude-sonnet-4-5',
+    'claude-3-5-haiku-latest': 'claude-haiku-4-5',
+    'Smart Instant Mode': 'Live Map Search',
+  };
+
   const providerModels: Record<AiProviderKey, string> = {
     ...DEFAULT_SETTINGS.providerModels,
   };
@@ -135,7 +141,8 @@ export function loadSettings(): AppSettings {
     for (const provider of VALID_PROVIDERS) {
       const value = stored.providerModels[provider];
       if (typeof value === 'string' && value.trim().length > 0) {
-        providerModels[provider] = value.trim();
+        const cleaned = value.trim();
+        providerModels[provider] = RETIRED_MODEL_MIGRATIONS[cleaned] || cleaned;
       }
     }
   }

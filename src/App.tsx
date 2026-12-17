@@ -254,8 +254,13 @@ export const App: React.FC = () => {
             ...prev,
             activeProvider: 'openrouter',
             providerKeys: { ...prev.providerKeys, openrouter: key },
+            providerModels: {
+              ...prev.providerModels,
+              openrouter: prev.providerModels.openrouter || 'openrouter/free',
+            },
           }));
-          showToast('Connected OpenRouter via OAuth PKCE.');
+          openSettings('ai');
+          showToast('Connected OpenRouter via OAuth PKCE (free openrouter/free ready).');
         })
         .catch((err) => {
           showToast(err instanceof Error ? err.message : 'OpenRouter login failed.');
@@ -293,7 +298,7 @@ export const App: React.FC = () => {
         leaveSharedRoom(roomId);
       };
     }
-  }, [showToast, applyRoomSnapshot]);
+  }, [showToast, applyRoomSnapshot, openSettings]);
 
   // Merge seed places + discovered nearby/AI places
   const places: Place[] = useMemo(() => {

@@ -81,29 +81,35 @@ export const PROVIDER_META: Record<AiProviderKey, ProviderMeta> = {
     key: 'gemini',
     label: 'Google Gemini (Free Key)',
     shortLabel: 'Gemini',
-    badge: 'Live Web Search',
+    badge: 'Free Tier Key',
     description:
-      'Use your own free Google AI Studio key with live Google Search Grounding and clickable web citations.',
+      'Use your own free Google AI Studio key. Defaults to gemini-3.5-flash-lite (Free Tier) and auto-enables Search Grounding when your plan allows.',
     docsUrl: 'https://aistudio.google.com/apikey',
     keyPlaceholder: 'AIzaSy...',
     requiresKey: true,
-    defaultModel: 'gemini-2.5-flash',
-    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+    defaultModel: 'gemini-3.5-flash-lite',
+    suggestedModels: [
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-2.5-flash',
+    ],
   },
   openrouter: {
     key: 'openrouter',
     label: 'OpenRouter (1-Click Sign In)',
     shortLabel: 'OpenRouter',
-    badge: 'PKCE OAuth',
+    badge: 'PKCE OAuth · Free Models',
     description:
-      'Connect your own OpenRouter account in one click via OAuth PKCE — works across Gemini, Claude, and GPT models.',
+      'Connect your own OpenRouter account in one click via OAuth PKCE — defaults to openrouter/free ($0 credit balance required) or pick Gemini, Claude, or GPT.',
     docsUrl: 'https://openrouter.ai/keys',
     keyPlaceholder: 'sk-or-v1-...',
     requiresKey: true,
-    defaultModel: 'google/gemini-2.5-flash',
+    defaultModel: 'openrouter/free',
     suggestedModels: [
+      'openrouter/free',
       'google/gemini-2.5-flash',
-      'anthropic/claude-3.5-sonnet',
+      'anthropic/claude-sonnet-4.5',
       'openai/gpt-4o-mini',
     ],
   },
@@ -118,7 +124,7 @@ export const PROVIDER_META: Record<AiProviderKey, ProviderMeta> = {
     keyPlaceholder: 'sk-proj-...',
     requiresKey: true,
     defaultModel: 'gpt-4o-mini',
-    suggestedModels: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'],
+    suggestedModels: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4.1', 'gpt-5-mini'],
   },
   anthropic: {
     key: 'anthropic',
@@ -130,8 +136,8 @@ export const PROVIDER_META: Record<AiProviderKey, ProviderMeta> = {
     docsUrl: 'https://console.anthropic.com/settings/keys',
     keyPlaceholder: 'sk-ant-...',
     requiresKey: true,
-    defaultModel: 'claude-3-5-sonnet-latest',
-    suggestedModels: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest'],
+    defaultModel: 'claude-sonnet-4-5',
+    suggestedModels: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-sonnet-4-0'],
   },
   ollama: {
     key: 'ollama',
@@ -1288,11 +1294,17 @@ function buildUserPrompt(
   history?: ChatMessage[],
   activeLocation?: ActiveLocationContext,
   excludePlaceNames?: string[],
+  nearbySpotHints?: string[],
 ): string {
   const lines: string[] = [];
   if (activeLocation) {
     lines.push(
       `Current map location: ${activeLocation.label}, ${activeLocation.city} (${activeLocation.lat}, ${activeLocation.lng})`,
+    );
+  }
+  if (nearbySpotHints && nearbySpotHints.length > 0) {
+    lines.push(
+      `Nearby verified map spots in this area (you may pick from these or recommend other real local venues): ${nearbySpotHints.slice(0, 6).join(', ')}`,
     );
   }
   if (excludePlaceNames && excludePlaceNames.length > 0) {
@@ -1597,7 +1609,9 @@ async function callGeminiWithGrounding(
   userPrompt: string,
   timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+  const requestedModel = model || 'gemini-3.5-flash-lite';
+  const buildEndpoint = (targetModel: string) =>
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
   const buildBody = (withTools: boolean) =>
     JSON.stringify({
@@ -1616,15 +1630,25 @@ async function callGeminiWithGrounding(
       },
     });
 
-  let response = await fetchWithTimeout(endpoint, timeoutMs, {
+  let response = await fetchWithTimeout(buildEndpoint(requestedModel), timeoutMs, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: buildBody(true),
   });
 
-  // Some Gemini keys/models reject google_search tool with HTTP 400 — retry once cleanly without tools
-  if (response.status === 400) {
-    response = await fetchWithTimeout(endpoint, timeoutMs, {
+  // Free-tier keys or some models reject or rate-limit google_search grounding (400 / 403 / 429).
+  // Retry once cleanly without tools (never retry on 401 invalid API key).
+  if (response.status === 400 || response.status === 403 || response.status === 429) {
+    response = await fetchWithTimeout(buildEndpoint(requestedModel), timeoutMs, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: buildBody(false),
+    });
+  }
+
+  // If the selected model ID is retired/not found, retry once cleanly on gemini-3.5-flash-lite.
+  if (response.status === 404 && requestedModel !== 'gemini-3.5-flash-lite') {
+    response = await fetchWithTimeout(buildEndpoint('gemini-3.5-flash-lite'), timeoutMs, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: buildBody(false),
@@ -1805,18 +1829,26 @@ async function callOllama(
   timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
   const base = (ollamaUrl || 'http://localhost:11434').replace(/\/+$/, '');
-  const response = await fetchWithTimeout(`${base}/api/chat`, timeoutMs, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: model || 'qwen2.5:7b',
-      stream: false,
-      messages: [
-        { role: 'system', content: systemInstruction },
-        { role: 'user', content: userPrompt },
-      ],
-    }),
-  });
+  let response: Response;
+  try {
+    response = await fetchWithTimeout(`${base}/api/chat`, timeoutMs, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: model || 'qwen2.5:7b',
+        stream: false,
+        messages: [
+          { role: 'system', content: systemInstruction },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') throw err;
+    throw new Error(
+      `Could not reach local Ollama at ${base}. Ensure Ollama is running with CORS enabled (e.g. OLLAMA_ORIGINS=* ollama serve).`,
+    );
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
@@ -1832,21 +1864,7 @@ async function callOllama(
   return { rawText, webSearchQueries: [], groundingChunks: [] };
 }
 
-function formatProviderHttpError(
-  providerName: string,
-  status: number,
-  rawBody: string,
-): string {
-  if (status === 401 || status === 403) {
-    return `${providerName} rejected your API key (${status}). Double-check the key in Settings.`;
-  }
-  if (status === 429) {
-    return `${providerName} rate limit or quota reached (429). Wait a moment or try another model/provider in Settings.`;
-  }
-  if (status === 404) {
-    return `${providerName} model was not found (404). Pick a supported model in Settings.`;
-  }
-  let detail = '';
+function extractApiErrorDetail(rawBody: string): string {
   try {
     const parsed = JSON.parse(rawBody) as {
       error?: { message?: string } | string;
@@ -1856,11 +1874,235 @@ function formatProviderHttpError(
       typeof parsed.error === 'string'
         ? parsed.error
         : parsed.error?.message || parsed.message || '';
-    if (msg) detail = `: ${stripEmojis(msg).slice(0, 140)}`;
+    if (msg) return stripEmojis(msg).slice(0, 150);
   } catch {
-    if (rawBody.trim()) detail = `: ${stripEmojis(rawBody).slice(0, 110)}`;
+    if (rawBody.trim()) return stripEmojis(rawBody).slice(0, 120);
   }
-  return `${providerName} request failed (${status})${detail}`;
+  return '';
+}
+
+function formatProviderHttpError(
+  providerName: string,
+  status: number,
+  rawBody: string,
+): string {
+  const detail = extractApiErrorDetail(rawBody);
+  const detailSuffix = detail ? `: ${detail}` : '';
+
+  if (status === 401 || status === 403) {
+    return `${providerName} rejected your API key (${status})${detailSuffix}. Double-check the key in Settings.`;
+  }
+  if (status === 402) {
+    return `${providerName} requires credits for this model (402). Switch the model to openrouter/free for $0 usage, or add credits.`;
+  }
+  if (status === 429) {
+    return `${providerName} rate limit or quota reached (429)${detailSuffix}. Wait a moment or try another model/provider in Settings.`;
+  }
+  if (status === 404) {
+    return `${providerName} model was not found (404). Pick a supported model or click Fetch Models in Settings.`;
+  }
+  return `${providerName} request failed (${status})${detailSuffix}`;
+}
+
+/**
+ * Fetches live available model IDs from a configured provider so Settings can
+ * populate a real dropdown instead of relying on hardcoded guesses.
+ */
+export async function fetchProviderModels(
+  provider: AiProviderKey,
+  settings: AppSettings,
+): Promise<{ ok: boolean; models: string[]; message: string }> {
+  const meta = PROVIDER_META[provider] || PROVIDER_META.demo;
+
+  if (provider === 'demo') {
+    return { ok: true, models: ['Live Map Search'], message: 'Built-in live map search.' };
+  }
+
+  if (provider === 'anthropic') {
+    return {
+      ok: true,
+      models: [...PROVIDER_META.anthropic.suggestedModels, 'claude-opus-4-1'],
+      message: `Loaded ${PROVIDER_META.anthropic.suggestedModels.length + 1} Claude models.`,
+    };
+  }
+
+  const apiKey = (settings.providerKeys[provider] || '').trim();
+  if (provider !== 'openrouter' && provider !== 'ollama' && !apiKey) {
+    return {
+      ok: false,
+      models: meta.suggestedModels,
+      message: `Paste your ${meta.shortLabel} API key first to fetch live models.`,
+    };
+  }
+
+  try {
+    if (provider === 'gemini') {
+      const res = await fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+        10000,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+      );
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        return {
+          ok: false,
+          models: meta.suggestedModels,
+          message: formatProviderHttpError('Gemini', res.status, txt),
+        };
+      }
+      const data = (await res.json()) as {
+        models?: Array<{
+          name?: string;
+          supportedGenerationMethods?: string[];
+        }>;
+      };
+      const ids = (data.models ?? [])
+        .filter(
+          (m) =>
+            typeof m.name === 'string' &&
+            m.supportedGenerationMethods?.includes('generateContent'),
+        )
+        .map((m) => m.name!.replace(/^models\//, ''))
+        .filter((id) => id.includes('gemini') && !id.includes('embedding') && !id.includes('tts'));
+
+      ids.sort((a, b) => {
+        const score = (id: string) =>
+          (id.includes('gemini-3') ? 30 : id.includes('gemini-2.5') ? 20 : 0) +
+          (id.includes('flash') ? 10 : 0);
+        return score(b) - score(a);
+      });
+
+      const merged = Array.from(new Set([...ids.slice(0, 20), ...meta.suggestedModels]));
+      return {
+        ok: true,
+        models: merged,
+        message: `Loaded ${merged.length} Gemini models.`,
+      };
+    }
+
+    if (provider === 'openrouter') {
+      const headers: Record<string, string> = { Accept: 'application/json' };
+      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      const res = await fetchWithTimeout(
+        'https://openrouter.ai/api/v1/models',
+        10000,
+        { method: 'GET', headers },
+      );
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        return {
+          ok: false,
+          models: meta.suggestedModels,
+          message: formatProviderHttpError('OpenRouter', res.status, txt),
+        };
+      }
+      const data = (await res.json()) as {
+        data?: Array<{ id?: string; pricing?: { prompt?: string; completion?: string } }>;
+      };
+      const rows = Array.isArray(data.data) ? data.data : [];
+      const freeIds = rows
+        .filter(
+          (m) =>
+            typeof m.id === 'string' &&
+            (m.id.endsWith(':free') || m.pricing?.prompt === '0'),
+        )
+        .map((m) => m.id!)
+        .slice(0, 14);
+      const merged = Array.from(
+        new Set(['openrouter/free', ...freeIds, ...meta.suggestedModels]),
+      ).slice(0, 25);
+      return {
+        ok: true,
+        models: merged,
+        message: `Loaded ${merged.length} OpenRouter models (free first).`,
+      };
+    }
+
+    if (provider === 'openai') {
+      const res = await fetchWithTimeout(
+        'https://api.openai.com/v1/models',
+        10000,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+        },
+      );
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        return {
+          ok: false,
+          models: meta.suggestedModels,
+          message: formatProviderHttpError('OpenAI', res.status, txt),
+        };
+      }
+      const data = (await res.json()) as {
+        data?: Array<{ id?: string; created?: number }>;
+      };
+      const chatModels = (data.data ?? [])
+        .filter(
+          (m) =>
+            typeof m.id === 'string' &&
+            /^(?:gpt-|o3|o4|chatgpt-)/.test(m.id) &&
+            !/realtime|audio|transcribe|tts|image|search/i.test(m.id),
+        )
+        .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))
+        .map((m) => m.id!)
+        .slice(0, 20);
+      const merged = Array.from(new Set([...chatModels, ...meta.suggestedModels]));
+      return {
+        ok: true,
+        models: merged,
+        message: `Loaded ${merged.length} OpenAI models.`,
+      };
+    }
+
+    // Ollama
+    const base = (settings.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, '');
+    const res = await fetchWithTimeout(`${base}/api/tags`, 8000, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      return {
+        ok: false,
+        models: meta.suggestedModels,
+        message: formatProviderHttpError('Ollama', res.status, txt),
+      };
+    }
+    const data = (await res.json()) as { models?: Array<{ name?: string }> };
+    const installed = (data.models ?? [])
+      .map((m) => m.name || '')
+      .filter(Boolean);
+    if (installed.length === 0) {
+      return {
+        ok: false,
+        models: meta.suggestedModels,
+        message: 'Connected to Ollama, but no models are pulled yet (run `ollama pull qwen2.5:7b`).',
+      };
+    }
+    const merged = Array.from(new Set([...installed, ...meta.suggestedModels]));
+    return {
+      ok: true,
+      models: merged,
+      message: `Found ${installed.length} installed local model${installed.length === 1 ? '' : 's'}.`,
+    };
+  } catch (err) {
+    const isOllama = provider === 'ollama';
+    const msg = isOllama
+      ? `Cannot reach local Ollama at ${settings.ollamaUrl || 'http://localhost:11434'}. Run OLLAMA_ORIGINS=* ollama serve so your browser can connect.`
+      : err instanceof Error
+        ? err.message
+        : `Unable to fetch ${meta.shortLabel} models.`;
+    return {
+      ok: false,
+      models: meta.suggestedModels,
+      message: msg.slice(0, 160),
+    };
+  }
 }
 
 /**
@@ -1904,7 +2146,7 @@ export async function testProviderConnection(
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
-          generationConfig: { maxOutputTokens: 12, temperature: 0 },
+          generationConfig: { maxOutputTokens: 64, temperature: 0 },
         }),
       });
       if (!res.ok) {
@@ -1992,9 +2234,11 @@ export async function testProviderConnection(
     const isAbort = err instanceof Error && err.name === 'AbortError';
     const msg = isAbort
       ? `${meta.shortLabel} timed out. Check your network or endpoint.`
-      : err instanceof Error
-        ? err.message
-        : `Could not reach ${meta.shortLabel}.`;
+      : provider === 'ollama'
+        ? `Cannot reach local Ollama. Start with OLLAMA_ORIGINS=* ollama serve.`
+        : err instanceof Error
+          ? err.message
+          : `Could not reach ${meta.shortLabel}.`;
     return {
       ok: false,
       message: msg.slice(0, 160),
@@ -2290,6 +2534,10 @@ export async function runDiscoveryQuery(
     const excludeNames = placePool
       .filter((p) => excludedSet.has(p.id))
       .map((p) => p.name);
+    const nearbyHints = placePool
+      .filter((p) => !excludedSet.has(p.id))
+      .slice(0, 6)
+      .map((p) => `${p.name} (${p.neighborhood})`);
     const systemInstruction = buildSystemInstruction(
       effectiveSources,
       settings,
@@ -2302,6 +2550,7 @@ export async function runDiscoveryQuery(
       history,
       effectiveLocation,
       excludeNames,
+      nearbyHints,
     );
     const model = settings.providerModels[provider] || providerMeta.defaultModel;
     const apiKey = settings.providerKeys[provider] || '';

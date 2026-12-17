@@ -14,10 +14,15 @@ import {
   Loader2,
   Radio,
   Trash2,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { SOCIAL_SOURCE_META } from '../data/seedData';
 import {
   PROVIDER_META,
+  fetchProviderModels,
   isProviderConfigured,
   startOpenRouterPkceLogin,
   testProviderConnection,
@@ -86,6 +91,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [providerTests, setProviderTests] = useState<
     Partial<Record<AiProviderKey, ConnectionTestState>>
   >({});
+  const [revealedKeys, setRevealedKeys] = useState<
+    Partial<Record<AiProviderKey, boolean>>
+  >({});
+  const [fetchedModels, setFetchedModels] = useState<
+    Partial<Record<AiProviderKey, string[]>>
+  >({});
+  const [fetchingModels, setFetchingModels] = useState<
+    Partial<Record<AiProviderKey, boolean>>
+  >({});
+  const [customModelMode, setCustomModelMode] = useState<
+    Partial<Record<AiProviderKey, boolean>>
+  >({});
 
   const initialFb = loadFirebaseConfig();
   const [fbApiKey, setFbApiKey] = useState(initialFb?.apiKey || '');
@@ -110,17 +127,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const setProviderKey = (provider: AiProviderKey, value: string) => {
-    const shouldAutoActivate = value.trim().length > 0 && provider !== 'demo';
+    const trimmed = value.trim();
+    const shouldAutoActivate = trimmed.length > 0 && provider !== 'demo';
     const nextSettings: AppSettings = {
       ...settings,
       ...(shouldAutoActivate ? { activeProvider: provider } : {}),
       providerKeys: {
         ...settings.providerKeys,
-        [provider]: value,
+        [provider]: trimmed,
       },
     };
     onUpdateSettings(nextSettings);
     setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
+  };
+
+  const clearProviderKey = (provider: AiProviderKey) => {
+    const nextKeys = { ...settings.providerKeys };
+    delete nextKeys[provider];
+    onUpdateSettings({
+      ...settings,
+      activeProvider: settings.activeProvider === provider ? 'demo' : settings.activeProvider,
+      providerKeys: nextKeys,
+    });
+    setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
+    onToast(`Cleared ${PROVIDER_META[provider].shortLabel} key.`);
+  };
+
+  const setProviderModel = (provider: AiProviderKey, modelId: string) => {
+    onUpdateSettings({
+      ...settings,
+      providerModels: {
+        ...settings.providerModels,
+        [provider]: modelId,
+      },
+    });
+    setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
+  };
+
+  const handleFetchModels = async (provider: AiProviderKey) => {
+    setFetchingModels((prev) => ({ ...prev, [provider]: true }));
+    try {
+      const result = await fetchProviderModels(provider, settings);
+      setFetchedModels((prev) => ({ ...prev, [provider]: result.models }));
+      if (result.ok && result.models.length > 0) {
+        const currentModel =
+          settings.providerModels[provider] || PROVIDER_META[provider].defaultModel;
+        if (!result.models.includes(currentModel) && provider === 'ollama') {
+          setProviderModel(provider, result.models[0]);
+        }
+        setProviderTests((prev) => ({
+          ...prev,
+          [provider]: { status: 'ok', message: result.message },
+        }));
+      } else {
+        setProviderTests((prev) => ({
+          ...prev,
+          [provider]: { status: result.ok ? 'ok' : 'error', message: result.message },
+        }));
+      }
+    } finally {
+      setFetchingModels((prev) => ({ ...prev, [provider]: false }));
+    }
   };
 
   const selectProvider = (provider: AiProviderKey) => {
@@ -348,13 +415,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </span>
               </div>
 
+              <div
+                style={{
+                  padding: '11px 14px',
+                  borderRadius: 12,
+                  background: 'var(--accent-wash)',
+                  border: '1px solid var(--border-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                  fontSize: 13.5,
+                  color: 'var(--ink-secondary)',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontWeight: 700,
+                    color: 'var(--ink-primary)',
+                  }}
+                >
+                  <Sparkles size={14} strokeWidth={2} />
+                  <span>Quick $0 Setup Guide</span>
+                </div>
+                <div>
+                  <strong>Fastest Free Key (Google Gemini):</strong> Click <em>Get Key</em> on Google Gemini below, paste your AIzaSy key, keep <code>gemini-3.5-flash-lite</code>, then click <em>Test Connection</em>.
+                </div>
+                <div>
+                  <strong>1-Click Free Sign-In (OpenRouter):</strong> Click <em>Connect with OpenRouter (PKCE)</em> — it defaults to <code>openrouter/free</code> ($0 balance needed) and lets you pick free models via <em>Fetch Models</em>.
+                </div>
+              </div>
+
               <div className="settings-grid-2">
                 {PROVIDER_KEYS.map((key) => {
                   const meta = PROVIDER_META[key];
                   const isActive = settings.activeProvider === key;
                   const configured = isProviderConfigured(key, settings);
                   const currentKey = settings.providerKeys[key] || '';
+                  const currentModel = settings.providerModels[key] || meta.defaultModel;
                   const testState = providerTests[key];
+                  const isKeyVisible = Boolean(revealedKeys[key]);
+                  const isFetching = Boolean(fetchingModels[key]);
+                  const isCustomModel = Boolean(customModelMode[key]);
+                  const modelOptions = Array.from(
+                    new Set([
+                      currentModel,
+                      ...(fetchedModels[key] || []),
+                      ...meta.suggestedModels,
+                    ].filter(Boolean)),
+                  );
 
                   return (
                     <div key={key} className={`settings-card${isActive ? ' is-active' : ''}`}>
@@ -363,7 +474,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div style={{ fontWeight: 700, fontSize: 15 }}>{meta.label}</div>
                           <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
                             {meta.badge}
-                            {key !== 'demo' ? ` · ${settings.providerModels[key] || meta.defaultModel}` : ''}
+                            {key !== 'demo' ? ` · ${currentModel}` : ''}
                           </div>
                         </div>
                         <button
@@ -418,14 +529,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </a>
                             )}
                           </div>
-                          <input
-                            id={`key-${key}`}
-                            className="cute-input"
-                            type="password"
-                            value={currentKey}
-                            onChange={(e) => setProviderKey(key, e.target.value)}
-                            placeholder={meta.keyPlaceholder}
-                          />
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                            <input
+                              id={`key-${key}`}
+                              className="cute-input"
+                              type={isKeyVisible ? 'text' : 'password'}
+                              value={currentKey}
+                              onChange={(e) => setProviderKey(key, e.target.value)}
+                              placeholder={meta.keyPlaceholder}
+                              style={{ flex: 1 }}
+                            />
+                            <button
+                              type="button"
+                              className="btn-soft"
+                              style={{ height: 34, padding: '0 9px', flexShrink: 0 }}
+                              aria-label={isKeyVisible ? `Hide ${meta.shortLabel} API key` : `Show ${meta.shortLabel} API key`}
+                              onClick={() =>
+                                setRevealedKeys((prev) => ({ ...prev, [key]: !prev[key] }))
+                              }
+                            >
+                              {isKeyVisible ? <EyeOff size={14} strokeWidth={1.9} /> : <Eye size={14} strokeWidth={1.9} />}
+                            </button>
+                            {currentKey.length > 0 && (
+                              <button
+                                type="button"
+                                className="btn-soft"
+                                style={{ height: 34, padding: '0 9px', flexShrink: 0 }}
+                                aria-label={`Clear ${meta.shortLabel} API key`}
+                                onClick={() => clearProviderKey(key)}
+                              >
+                                <Trash2 size={14} strokeWidth={1.9} />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       )}
 
@@ -444,6 +580,80 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }
                             placeholder="http://localhost:11434"
                           />
+                        </div>
+                      )}
+
+                      {key !== 'demo' && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 8,
+                            }}
+                          >
+                            <label className="field-label" htmlFor={`model-${key}`} style={{ marginBottom: 0 }}>
+                              Model
+                            </label>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <button
+                                type="button"
+                                className="step-url-link"
+                                style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer' }}
+                                onClick={() =>
+                                  setCustomModelMode((prev) => ({ ...prev, [key]: !prev[key] }))
+                                }
+                              >
+                                <span>{isCustomModel ? 'Use list' : 'Custom ID'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-soft"
+                                style={{ height: 26, padding: '0 9px', fontSize: 12 }}
+                                disabled={isFetching}
+                                onClick={() => void handleFetchModels(key)}
+                              >
+                                <RefreshCw
+                                  size={11}
+                                  strokeWidth={2}
+                                  className={isFetching ? 'spin-icon' : undefined}
+                                />
+                                <span>{isFetching ? 'Loading...' : 'Fetch Models'}</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {isCustomModel ? (
+                            <input
+                              id={`model-${key}`}
+                              className="cute-input"
+                              type="text"
+                              value={currentModel}
+                              onChange={(e) => setProviderModel(key, e.target.value)}
+                              placeholder={meta.defaultModel}
+                            />
+                          ) : (
+                            <select
+                              id={`model-${key}`}
+                              className="cute-input"
+                              value={currentModel}
+                              onChange={(e) => {
+                                if (e.target.value === '__custom__') {
+                                  setCustomModelMode((prev) => ({ ...prev, [key]: true }));
+                                } else {
+                                  setProviderModel(key, e.target.value);
+                                }
+                              }}
+                            >
+                              {modelOptions.map((modelId) => (
+                                <option key={modelId} value={modelId}>
+                                  {modelId}
+                                </option>
+                              ))}
+                              <option value="__custom__">Custom model ID...</option>
+                            </select>
+                          )}
                         </div>
                       )}
 
