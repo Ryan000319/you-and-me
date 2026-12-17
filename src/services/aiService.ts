@@ -2004,7 +2004,8 @@ export async function fetchProviderModels(
         .filter(
           (m) =>
             typeof m.id === 'string' &&
-            (m.id.endsWith(':free') || m.pricing?.prompt === '0'),
+            m.id.endsWith(':free') &&
+            !/embed|tts|whisper|audio|image|lyria/i.test(m.id),
         )
         .map((m) => m.id!)
         .slice(0, 14);

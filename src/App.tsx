@@ -256,7 +256,11 @@ export const App: React.FC = () => {
             providerKeys: { ...prev.providerKeys, openrouter: key },
             providerModels: {
               ...prev.providerModels,
-              openrouter: prev.providerModels.openrouter || 'openrouter/free',
+              openrouter:
+                !prev.providerModels.openrouter ||
+                prev.providerModels.openrouter === 'google/gemini-2.5-flash'
+                  ? 'openrouter/free'
+                  : prev.providerModels.openrouter,
             },
           }));
           openSettings('ai');

@@ -134,6 +134,11 @@ export function loadSettings(): AppSettings {
     'Smart Instant Mode': 'Live Map Search',
   };
 
+  const LEGACY_UNCONFIGURED_DEFAULTS: Partial<Record<AiProviderKey, Record<string, string>>> = {
+    gemini: { 'gemini-2.5-flash': 'gemini-3.5-flash-lite' },
+    openrouter: { 'google/gemini-2.5-flash': 'openrouter/free' },
+  };
+
   const providerModels: Record<AiProviderKey, string> = {
     ...DEFAULT_SETTINGS.providerModels,
   };
@@ -142,7 +147,11 @@ export function loadSettings(): AppSettings {
       const value = stored.providerModels[provider];
       if (typeof value === 'string' && value.trim().length > 0) {
         const cleaned = value.trim();
-        providerModels[provider] = RETIRED_MODEL_MIGRATIONS[cleaned] || cleaned;
+        let nextModel = RETIRED_MODEL_MIGRATIONS[cleaned] || cleaned;
+        if (!providerKeys[provider]) {
+          nextModel = LEGACY_UNCONFIGURED_DEFAULTS[provider]?.[nextModel] || nextModel;
+        }
+        providerModels[provider] = nextModel;
       }
     }
   }
