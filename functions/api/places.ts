@@ -327,6 +327,7 @@ function buildOverpassQuery(
   const latStr = lat.toFixed(5);
   const lngStr = lng.toFixed(5);
 
+  const radius = craving ? 2800 : 2200;
   let filter = '["amenity"~"^(restaurant|cafe|bakery|bar|fast_food)$"]["name"]';
 
   if (/coffee|cafe|espresso|latte|matcha|tea|boba/.test(q)) {
@@ -342,7 +343,7 @@ function buildOverpassQuery(
     .find((w) => w.length >= 3 && /^[a-z]+$/i.test(w));
 
   if (sanitizedToken && !/coffee|cafe|bar|bakery|restaurant|food|dinner|lunch|brunch|late/.test(sanitizedToken)) {
-    return `[out:json][timeout:4];(node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["cuisine"~"${sanitizedToken}",i]["name"](around:${radius},${latStr},${lngStr});way["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["cuisine"~"${sanitizedToken}",i]["name"](around:${radius},${latStr},${lngStr});node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["name"~"${sanitizedToken}",i](around:${radius},${latStr},${lngStr});node${filter}(around:1400,${latStr},${lngStr}););out center 32;`;
+    return `[out:json][timeout:4];(node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["cuisine"~"${sanitizedToken}",i]["name"](around:${radius},${latStr},${lngStr});way["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["cuisine"~"${sanitizedToken}",i]["name"](around:${radius},${latStr},${lngStr});node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["name"~"${sanitizedToken}",i](around:${radius},${latStr},${lngStr});node${filter}(around:2600,${latStr},${lngStr}););out center 32;`;
   }
 
   return `[out:json][timeout:4];(node${filter}(around:${radius},${latStr},${lngStr});way${filter}(around:${radius},${latStr},${lngStr}););out center 30;`;
@@ -634,15 +635,17 @@ async function queryOverpassMirrors(
     return out;
   };
 
-  for (const endpoint of mirrors) {
-    try {
-      const results = await attemptMirror(endpoint);
-      if (results.length > 0) return results;
-    } catch {
-      // Try next mirror
-    }
+  try {
+    return await Promise.any(
+      mirrors.map(async (endpoint) => {
+        const results = await attemptMirror(endpoint);
+        if (results.length === 0) throw new Error('Empty');
+        return results;
+      }),
+    );
+  } catch {
+    return [];
   }
-  return [];
 }
 
 function deduplicateAndRank(

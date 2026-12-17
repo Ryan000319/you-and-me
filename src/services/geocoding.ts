@@ -1542,6 +1542,7 @@ export async function fetchNearbyDiningPlaces(
   }
 
   // 1. Prefer Cloudflare Pages Function `/api/places` (Nominatim + Photon + Overpass mirrors)
+  let edgeEndpointResponded = false;
   if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
     try {
       const params = new URLSearchParams({
@@ -1553,12 +1554,13 @@ export async function fetchNearbyDiningPlaces(
       if (cleanCraving) {
         params.set('q', cleanCraving);
       }
-      const res = await fetchWithTimeout(`/api/places?${params.toString()}`, 4500, {
+      const res = await fetchWithTimeout(`/api/places?${params.toString()}`, 8000, {
         method: 'GET',
         headers: { Accept: 'application/json' },
       });
       const contentType = res.headers.get('Content-Type') || '';
       if (res.ok && contentType.includes('application/json')) {
+        edgeEndpointResponded = true;
         const data = (await res.json()) as {
           places?: Place[];
           source?: string;
@@ -1573,29 +1575,31 @@ export async function fetchNearbyDiningPlaces(
         }
       }
     } catch {
-      // Continue to direct client-side OSM queries (e.g. vite preview)
+      // Continue to fallback below
     }
   }
 
-  // 2. Direct client-side Photon + multi-mirror Overpass (works on vite preview & static hosting)
-  const [photonPlaces, overpassPlaces] = await Promise.all([
-    fetchDirectPhotonPlaces(lat, lng, areaLabel, cleanCraving),
-    fetchDirectOverpassPlaces(lat, lng, areaLabel, cleanCraving),
-  ]);
+  // 2. Direct client-side Photon + multi-mirror Overpass ONLY when /api/places isn't mounted (e.g. vite preview)
+  if (!edgeEndpointResponded) {
+    const [photonPlaces, overpassPlaces] = await Promise.all([
+      fetchDirectPhotonPlaces(lat, lng, areaLabel, cleanCraving),
+      fetchDirectOverpassPlaces(lat, lng, areaLabel, cleanCraving),
+    ]);
 
-  const seenNames = new Set<string>();
-  const merged: Place[] = [];
-  for (const spot of [...photonPlaces, ...overpassPlaces]) {
-    const key = spot.name.toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!key || seenNames.has(key)) continue;
-    seenNames.add(key);
-    merged.push(spot);
-    if (merged.length >= 8) break;
-  }
+    const seenNames = new Set<string>();
+    const merged: Place[] = [];
+    for (const spot of [...photonPlaces, ...overpassPlaces]) {
+      const key = spot.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!key || seenNames.has(key)) continue;
+      seenNames.add(key);
+      merged.push(spot);
+      if (merged.length >= 8) break;
+    }
 
-  if (merged.length > 0) {
-    PLACES_CACHE.set(cacheKey, { ts: Date.now(), places: merged });
-    return merged;
+    if (merged.length > 0) {
+      PLACES_CACHE.set(cacheKey, { ts: Date.now(), places: merged });
+      return merged;
+    }
   }
 
   // 3. Offline fallback ONLY when every real OSM query returned empty/failed

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'you-and-me-shell-v2';
+const CACHE_NAME = 'you-and-me-shell-v3';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -58,10 +58,16 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.match(request).then((cached) => {
-      if (cached) return cached;
+      const cachedType = cached?.headers?.get('content-type') || '';
+      const validCached =
+        cached && !(url.pathname.startsWith('/assets/') && cachedType.includes('text/html'));
+      if (validCached) return cached;
       return fetch(request)
         .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
+          const respType = response?.headers?.get('content-type') || '';
+          const isHtmlForAsset =
+            url.pathname.startsWith('/assets/') && respType.includes('text/html');
+          if (response && response.status === 200 && response.type === 'basic' && !isHtmlForAsset) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
           }
