@@ -1549,7 +1549,7 @@ export async function fetchNearbyDiningPlaces(
         lat: lat.toFixed(5),
         lng: lng.toFixed(5),
         area: areaLabel,
-        limit: '8',
+        limit: '12',
       });
       if (cleanCraving) {
         params.set('q', cleanCraving);

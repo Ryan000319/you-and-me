@@ -323,28 +323,20 @@ function buildOverpassQuery(
   craving: string,
 ): string {
   const q = craving.toLowerCase().trim();
-  const radius = q ? 2800 : 2200;
+  const radius = q ? 3500 : 2800;
   const latStr = lat.toFixed(5);
   const lngStr = lng.toFixed(5);
   let filter = '["amenity"~"^(restaurant|cafe|bakery|bar|fast_food)$"]["name"]';
 
   if (/coffee|cafe|espresso|latte|matcha|tea|boba/.test(q)) {
-    filter = '["amenity"~"^(cafe|bakery)$"]["name"]';
+    filter = '["amenity"~"^(cafe|bakery|restaurant)$"]["name"]';
   } else if (/bar|rooftop|cocktail|wine|pub/.test(q)) {
     filter = '["amenity"~"^(bar|pub|restaurant)$"]["name"]';
   } else if (/bakery|dessert|cake|pastry|sweet|parfait|gelato|ice cream/.test(q)) {
-    filter = '["amenity"~"^(cafe|bakery|ice_cream)$"]["name"]';
+    filter = '["amenity"~"^(cafe|bakery|ice_cream|restaurant)$"]["name"]';
   }
 
-  const sanitizedToken = q
-    .split(/\s+/)
-    .find((w) => w.length >= 3 && /^[a-z]+$/i.test(w));
-
-  if (sanitizedToken && !/coffee|cafe|bar|bakery|restaurant|food|dinner|lunch|brunch|late/.test(sanitizedToken)) {
-    return `[out:json][timeout:4];(node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["cuisine"~"${sanitizedToken}",i]["name"](around:${radius},${latStr},${lngStr});way["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["cuisine"~"${sanitizedToken}",i]["name"](around:${radius},${latStr},${lngStr});node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["name"~"${sanitizedToken}",i](around:${radius},${latStr},${lngStr});node${filter}(around:2600,${latStr},${lngStr}););out center 32;`;
-  }
-
-  return `[out:json][timeout:4];(node${filter}(around:${radius},${latStr},${lngStr});way${filter}(around:${radius},${latStr},${lngStr}););out center 30;`;
+  return `[out:json][timeout:5];(node${filter}(around:${radius},${latStr},${lngStr});way${filter}(around:${radius},${latStr},${lngStr}););out center 36;`;
 }
 
 async function queryNominatim(
@@ -564,7 +556,7 @@ async function queryOverpassMirrors(
   ];
 
   const attemptMirror = async (endpoint: string): Promise<RawCandidate[]> => {
-    const res = await fetchWithTimeout(endpoint, 3600, {
+    const res = await fetchWithTimeout(endpoint, 5000, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
@@ -775,13 +767,25 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     return jsonResponse({ error: 'Valid lat and lng query parameters are required.' }, 400);
   }
 
-  const [nomRes, photonRes, overpassRes] = await Promise.all([
+  let [nomRes, photonRes, overpassRes] = await Promise.all([
     queryNominatim(lat, lng, q, area),
     queryPhoton(lat, lng, q, area),
     queryOverpassMirrors(lat, lng, q, area),
   ]);
 
-  const combined = [...nomRes, ...photonRes, ...overpassRes];
+  let combined = [...nomRes, ...photonRes, ...overpassRes];
+
+  // If a narrow craving query in a smaller town returned few hits, run a broad local sweep
+  // so users still get real nearby restaurants and cafes rather than empty results.
+  if (combined.length < 4 && q) {
+    const [broadNomRest, broadNomCafe, broadPhoton] = await Promise.all([
+      queryNominatim(lat, lng, 'restaurant', area),
+      queryNominatim(lat, lng, 'cafe', area),
+      queryPhoton(lat, lng, 'restaurant', area),
+    ]);
+    combined = [...combined, ...broadNomRest, ...broadNomCafe, ...broadPhoton];
+  }
+
   const places = deduplicateAndRank(combined, lat, lng, q, limit);
 
   if (places.length > 0) {
