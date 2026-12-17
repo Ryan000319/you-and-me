@@ -460,7 +460,8 @@ async function fetchWithTimeout(
 }
 
 /**
- * Searches free OpenStreetMap Photon API with Nominatim & local fallback.
+ * Searches Cloudflare Pages `/api/geocode` first (CORS-free), falling back to direct
+ * Photon/Nominatim only when unmounted (local `vite preview`) and curated local areas.
  */
 export async function searchLocations(
   query: string,
@@ -471,105 +472,135 @@ export async function searchLocations(
   const trimmed = query.trim();
   if (!trimmed) return [];
 
-  // 1. Try OpenStreetMap Photon (free, CORS-friendly, no API key required)
-  try {
-    const params = new URLSearchParams({
-      q: trimmed,
-      limit: String(Math.max(1, Math.min(limit, 8))),
-    });
-    if (bias) {
-      params.set('lat', String(bias.lat));
-      params.set('lon', String(bias.lng));
-    }
-
-    const res = await fetchWithTimeout(
-      `https://photon.komoot.io/api/?${params.toString()}`,
-      timeoutMs,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-    );
-
-    if (res.ok) {
-      const data = (await res.json()) as { features?: PhotonFeature[] };
-      const features = Array.isArray(data.features) ? data.features : [];
-      const parsed: GeocodedLocation[] = [];
-
-      for (const feature of features) {
-        const coords = feature.geometry?.coordinates;
-        if (!coords || coords.length < 2) continue;
-        const [lng, lat] = coords;
-        if (typeof lat !== 'number' || typeof lng !== 'number') continue;
-
-        const props = feature.properties ?? {};
-        const primary =
-          props.name || props.district || props.suburb || props.city || trimmed;
-        const city = props.city || props.county || props.state || '';
-        const country = props.country || '';
-        const label =
-          city && primary.toLowerCase() !== city.toLowerCase()
-            ? `${primary}, ${city}`
-            : primary;
-
-        parsed.push({
-          label: stripEmojis(label),
-          city: stripEmojis(city || primary),
-          country: stripEmojis(country),
-          lat: Number(lat.toFixed(6)),
-          lng: Number(lng.toFixed(6)),
-          source: 'photon',
-        });
+  // 1. Prefer Cloudflare Pages Function `/api/geocode`
+  let edgeEndpointResponded = false;
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+    try {
+      const params = new URLSearchParams({
+        q: trimmed,
+        limit: String(Math.max(1, Math.min(limit, 8))),
+      });
+      if (bias) {
+        params.set('lat', String(bias.lat));
+        params.set('lon', String(bias.lng));
       }
-
-      if (parsed.length > 0) return parsed;
+      const res = await fetchWithTimeout(`/api/geocode?${params.toString()}`, timeoutMs + 1000, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      const contentType = res.headers.get('Content-Type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        edgeEndpointResponded = true;
+        const data = (await res.json()) as { results?: GeocodedLocation[] };
+        if (Array.isArray(data.results) && data.results.length > 0) {
+          return data.results;
+        }
+      }
+    } catch {
+      // Fall through to unmounted direct fallback
     }
-  } catch {
-    // Offline, blocked, or timed out — continue to fallback
   }
 
-  // 2. Graceful fallback to Nominatim OpenStreetMap lookup
-  try {
-    const params = new URLSearchParams({
-      q: trimmed,
-      format: 'jsonv2',
-      limit: String(Math.max(1, Math.min(limit, 5))),
-    });
-    const res = await fetchWithTimeout(
-      `https://nominatim.openstreetmap.org/search?${params.toString()}`,
-      timeoutMs,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-    );
+  // 2. Direct Photon & Nominatim ONLY when `/api/geocode` isn't mounted (e.g. vite preview)
+  if (!edgeEndpointResponded) {
+    try {
+      const params = new URLSearchParams({
+        q: trimmed,
+        limit: String(Math.max(1, Math.min(limit, 8))),
+      });
+      if (bias) {
+        params.set('lat', String(bias.lat));
+        params.set('lon', String(bias.lng));
+      }
 
-    if (res.ok) {
-      const rows = (await res.json()) as Array<{
-        display_name?: string;
-        lat?: string;
-        lon?: string;
-      }>;
-      if (Array.isArray(rows) && rows.length > 0) {
-        const parsed: GeocodedLocation[] = rows
-          .map((row): GeocodedLocation | null => {
-            const lat = Number(row.lat);
-            const lng = Number(row.lon);
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-            const parts = (row.display_name || trimmed)
-              .split(',')
-              .map((p) => stripEmojis(p.trim()))
-              .filter(Boolean);
-            return {
-              label: parts.slice(0, 2).join(', ') || trimmed,
-              city: parts[1] || parts[0] || trimmed,
-              country: parts[parts.length - 1] || '',
-              lat: Number(lat.toFixed(6)),
-              lng: Number(lng.toFixed(6)),
-              source: 'nominatim',
-            };
-          })
-          .filter((item): item is GeocodedLocation => item !== null);
+      const res = await fetchWithTimeout(
+        `https://photon.komoot.io/api/?${params.toString()}`,
+        timeoutMs,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as { features?: PhotonFeature[] };
+        const features = Array.isArray(data.features) ? data.features : [];
+        const parsed: GeocodedLocation[] = [];
+
+        for (const feature of features) {
+          const coords = feature.geometry?.coordinates;
+          if (!coords || coords.length < 2) continue;
+          const [lng, lat] = coords;
+          if (typeof lat !== 'number' || typeof lng !== 'number') continue;
+
+          const props = feature.properties ?? {};
+          const primary =
+            props.name || props.district || props.suburb || props.city || trimmed;
+          const city = props.city || props.county || props.state || '';
+          const country = props.country || '';
+          const label =
+            city && primary.toLowerCase() !== city.toLowerCase()
+              ? `${primary}, ${city}`
+              : primary;
+
+          parsed.push({
+            label: stripEmojis(label),
+            city: stripEmojis(city || primary),
+            country: stripEmojis(country),
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            source: 'photon',
+          });
+        }
 
         if (parsed.length > 0) return parsed;
       }
+    } catch {
+      // Offline, blocked, or timed out — continue to fallback
     }
-  } catch {
-    // Offline or timed out — fall back to curated dictionary
+
+    try {
+      const params = new URLSearchParams({
+        q: trimmed,
+        format: 'jsonv2',
+        limit: String(Math.max(1, Math.min(limit, 5))),
+      });
+      const res = await fetchWithTimeout(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+        timeoutMs,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+      );
+
+      if (res.ok) {
+        const rows = (await res.json()) as Array<{
+          display_name?: string;
+          lat?: string;
+          lon?: string;
+        }>;
+        if (Array.isArray(rows) && rows.length > 0) {
+          const parsed: GeocodedLocation[] = rows
+            .map((row): GeocodedLocation | null => {
+              const lat = Number(row.lat);
+              const lng = Number(row.lon);
+              if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+              const parts = (row.display_name || trimmed)
+                .split(',')
+                .map((p) => stripEmojis(p.trim()))
+                .filter(Boolean);
+              return {
+                label: parts.slice(0, 2).join(', ') || trimmed,
+                city: parts[1] || parts[0] || trimmed,
+                country: parts[parts.length - 1] || '',
+                lat: Number(lat.toFixed(6)),
+                lng: Number(lng.toFixed(6)),
+                source: 'nominatim',
+              };
+            })
+            .filter((item): item is GeocodedLocation => item !== null);
+
+          if (parsed.length > 0) return parsed;
+        }
+      }
+    } catch {
+      // Offline or timed out — fall back to curated dictionary
+    }
   }
 
   // 3. Curated offline fallback dictionary
@@ -589,34 +620,110 @@ export async function geocodeLocation(
 }
 
 /**
- * Reverse geocodes `(lat, lng)` to a human-readable neighborhood/city label
- * using OpenStreetMap Photon reverse with Nominatim and offline fallbacks.
+ * Reverse geocodes `(lat, lng)` via Cloudflare Pages `/api/geocode?mode=reverse` first,
+ * falling back to direct Photon/Nominatim when unmounted and local coordinate lookup.
  */
 export async function reverseGeocode(
   lat: number,
   lng: number,
   timeoutMs = 3500,
 ): Promise<GeocodedLocation> {
-  // 1. OpenStreetMap Photon reverse
-  try {
-    const res = await fetchWithTimeout(
-      `https://photon.komoot.io/reverse?lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}`,
-      timeoutMs,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-    );
+  // 1. Prefer Cloudflare Pages Function `/api/geocode?mode=reverse`
+  let edgeEndpointResponded = false;
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+    try {
+      const res = await fetchWithTimeout(
+        `/api/geocode?mode=reverse&lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`,
+        timeoutMs + 1000,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+      );
+      const contentType = res.headers.get('Content-Type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        edgeEndpointResponded = true;
+        const data = (await res.json()) as { result?: GeocodedLocation | null };
+        if (data.result) {
+          return data.result;
+        }
+      }
+    } catch {
+      // Continue to unmounted direct fallback
+    }
+  }
 
-    if (res.ok) {
-      const data = (await res.json()) as { features?: PhotonFeature[] };
-      const first = data.features?.[0]?.properties;
-      if (first) {
+  // 2. Direct Photon & Nominatim reverse ONLY when `/api/geocode` isn't mounted
+  if (!edgeEndpointResponded) {
+    try {
+      const res = await fetchWithTimeout(
+        `https://photon.komoot.io/reverse?lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}`,
+        timeoutMs,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as { features?: PhotonFeature[] };
+        const first = data.features?.[0]?.properties;
+        if (first) {
+          const area =
+            first.district ||
+            first.suburb ||
+            first.name ||
+            first.street ||
+            first.city;
+          const city = first.city || first.county || first.state || '';
+          const country = first.country || '';
+          if (area || city) {
+            const primary = area || city;
+            const label =
+              city && primary.toLowerCase() !== city.toLowerCase()
+                ? `${primary}, ${city}`
+                : primary;
+            return {
+              label: stripEmojis(label),
+              city: stripEmojis(city || primary),
+              country: stripEmojis(country),
+              lat: Number(lat.toFixed(6)),
+              lng: Number(lng.toFixed(6)),
+              source: 'photon',
+            };
+          }
+        }
+      }
+    } catch {
+      // Continue to Nominatim reverse fallback
+    }
+
+    try {
+      const res = await fetchWithTimeout(
+        `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}`,
+        timeoutMs,
+        { method: 'GET', headers: { Accept: 'application/json' } },
+      );
+
+      if (res.ok) {
+        const data = (await res.json()) as {
+          name?: string;
+          display_name?: string;
+          address?: {
+            suburb?: string;
+            neighbourhood?: string;
+            quarter?: string;
+            city_district?: string;
+            city?: string;
+            town?: string;
+            state?: string;
+            country?: string;
+          };
+        };
+
+        const addr = data.address ?? {};
         const area =
-          first.district ||
-          first.suburb ||
-          first.name ||
-          first.street ||
-          first.city;
-        const city = first.city || first.county || first.state || '';
-        const country = first.country || '';
+          addr.neighbourhood ||
+          addr.suburb ||
+          addr.quarter ||
+          addr.city_district ||
+          data.name;
+        const city = addr.city || addr.town || addr.state || '';
+        const country = addr.country || '';
         if (area || city) {
           const primary = area || city;
           const label =
@@ -629,66 +736,13 @@ export async function reverseGeocode(
             country: stripEmojis(country),
             lat: Number(lat.toFixed(6)),
             lng: Number(lng.toFixed(6)),
-            source: 'photon',
+            source: 'nominatim',
           };
         }
       }
+    } catch {
+      // Continue to nearest offline fallback
     }
-  } catch {
-    // Continue to Nominatim reverse fallback
-  }
-
-  // 2. OpenStreetMap Nominatim reverse fallback
-  try {
-    const res = await fetchWithTimeout(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}`,
-      timeoutMs,
-      { method: 'GET', headers: { Accept: 'application/json' } },
-    );
-
-    if (res.ok) {
-      const data = (await res.json()) as {
-        name?: string;
-        display_name?: string;
-        address?: {
-          suburb?: string;
-          neighbourhood?: string;
-          quarter?: string;
-          city_district?: string;
-          city?: string;
-          town?: string;
-          state?: string;
-          country?: string;
-        };
-      };
-
-      const addr = data.address ?? {};
-      const area =
-        addr.neighbourhood ||
-        addr.suburb ||
-        addr.quarter ||
-        addr.city_district ||
-        data.name;
-      const city = addr.city || addr.town || addr.state || '';
-      const country = addr.country || '';
-      if (area || city) {
-        const primary = area || city;
-        const label =
-          city && primary.toLowerCase() !== city.toLowerCase()
-            ? `${primary}, ${city}`
-            : primary;
-        return {
-          label: stripEmojis(label),
-          city: stripEmojis(city || primary),
-          country: stripEmojis(country),
-          lat: Number(lat.toFixed(6)),
-          lng: Number(lng.toFixed(6)),
-          source: 'nominatim',
-        };
-      }
-    }
-  } catch {
-    // Continue to nearest offline fallback
   }
 
   // 3. Offline coordinate fallback
