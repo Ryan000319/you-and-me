@@ -3,6 +3,7 @@ import {
   computeMidpoint,
   createMidpointAroundArea,
   detectEdgeLocation,
+  detectUserLocation,
   estimateWalkMins,
   geocodeLocation,
   haversineDistanceKm,
@@ -11,6 +12,7 @@ import {
 
 describe('geocoding service', () => {
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -77,5 +79,64 @@ describe('geocoding service', () => {
   it('safely returns null from detectEdgeLocation when outside browser window', async () => {
     const edge = await detectEdgeLocation();
     expect(edge).toBeNull();
+  });
+
+  it('never hangs when browser geolocation suppresses callbacks and falls back cleanly', async () => {
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: vi.fn(),
+      },
+    });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+
+    const detected = await detectUserLocation(50);
+    expect(detected.errorReason).toBe('timeout');
+    expect(detected.source).toBe('fallback');
+    expect(Number.isFinite(detected.lat)).toBe(true);
+  });
+
+  it('returns gps location when browser geolocation succeeds', async () => {
+    vi.stubGlobal('navigator', {
+      geolocation: {
+        getCurrentPosition: (success: PositionCallback) => {
+          success({
+            coords: {
+              latitude: 4.5991,
+              longitude: 101.0739,
+              accuracy: 12,
+              altitude: null,
+              altitudeAccuracy: null,
+              heading: null,
+              speed: null,
+              toJSON: () => ({}),
+            },
+            timestamp: Date.now(),
+            toJSON: () => ({}),
+          } as GeolocationPosition);
+        },
+      },
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          features: [
+            {
+              properties: {
+                name: 'Ipoh',
+                city: 'Ipoh',
+                country: 'Malaysia',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    const detected = await detectUserLocation(100);
+    expect(detected.source).toBe('gps');
+    expect(detected.lat).toBeCloseTo(4.5991, 3);
+    expect(detected.lng).toBeCloseTo(101.0739, 3);
+    expect(detected.label).toContain('Ipoh');
   });
 });

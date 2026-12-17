@@ -18,6 +18,7 @@ import {
   detectUserLocation,
   fetchNearbyDiningPlaces,
   haversineDistanceKm,
+  reverseGeocode,
 } from './services/geocoding';
 import {
   createSharedRoom,
@@ -100,6 +101,12 @@ export const App: React.FC = () => {
     lng: DEFAULT_MIDPOINT.lng,
   });
   const [isLocating, setIsLocating] = useState(false);
+  const [cameraNonce, setCameraNonce] = useState(0);
+  const [locationSource, setLocationSource] = useState<
+    'gps' | 'edge-ip' | 'manual' | 'fallback'
+  >('fallback');
+  const [locationNotice, setLocationNotice] = useState<string | null>(null);
+  const [pinDropMode, setPinDropMode] = useState(false);
 
   const [viewMode, setViewMode] = useState<'desktop' | 'mobile'>('desktop');
   const [savedOnly, setSavedOnly] = useState(false);
@@ -134,7 +141,7 @@ export const App: React.FC = () => {
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 4200);
   }, []);
 
   // Sync theme, font pairing, and meta theme-color onto <html>
@@ -353,8 +360,19 @@ export const App: React.FC = () => {
 
   // Switch active map area & fetch real nearby dining spots via /api/places + OSM
   const applyLocationSelection = useCallback(
-    async (loc: ActiveLocationContext, silent = false) => {
+    async (
+      loc: ActiveLocationContext,
+      silent = false,
+      sourceOverride?: 'gps' | 'edge-ip' | 'manual' | 'fallback',
+    ) => {
       setActiveLocation(loc);
+      setCameraNonce((n) => n + 1);
+      if (sourceOverride) {
+        setLocationSource(sourceOverride);
+        if (sourceOverride === 'manual') {
+          setLocationNotice(null);
+        }
+      }
       setIsLocating(true);
       const isNakameguro =
         Math.abs(loc.lat - DEFAULT_MIDPOINT.lat) < 0.008 &&
@@ -416,42 +434,99 @@ export const App: React.FC = () => {
   );
 
   const handleAutoDetectLocation = useCallback(async () => {
+    setPinDropMode(false);
     setIsLocating(true);
     try {
-      const detected = await detectUserLocation();
-      await applyLocationSelection(
-        {
-          label: detected.label,
-          city: detected.city,
-          lat: detected.lat,
-          lng: detected.lng,
-        },
-        true
-      );
+      const detected = await detectUserLocation(6000);
       if (detected.source === 'gps') {
+        setLocationSource('gps');
+        setLocationNotice(`Exact GPS active near ${detected.label}.`);
+        await applyLocationSelection(
+          {
+            label: detected.label,
+            city: detected.city,
+            lat: detected.lat,
+            lng: detected.lng,
+          },
+          true,
+          'gps',
+        );
         showToast(`Located near ${detected.label} via GPS.`);
       } else if (detected.source === 'edge-ip') {
-        if (detected.errorReason === 'denied') {
-          showToast(`GPS permission denied — centered on ${detected.label} via network.`);
-        } else if (detected.errorReason === 'timeout') {
-          showToast(`GPS timed out — centered on ${detected.label} via network.`);
-        } else {
-          showToast(`Centered on ${detected.label}.`);
-        }
+        setLocationSource('edge-ip');
+        const reasonHint =
+          detected.errorReason === 'denied'
+            ? 'GPS permission denied — approximate area via IP. Use Drop Pin or search your neighborhood.'
+            : detected.errorReason === 'timeout'
+              ? 'Browser GPS timed out — approximate area via IP. Use Drop Pin or search for exact street.'
+              : 'Device GPS unavailable — approximate area via IP. Use Drop Pin or search for exact street.';
+        setLocationNotice(reasonHint);
+        await applyLocationSelection(
+          {
+            label: detected.label,
+            city: detected.city,
+            lat: detected.lat,
+            lng: detected.lng,
+          },
+          true,
+          'edge-ip',
+        );
+        showToast(
+          detected.errorReason === 'denied'
+            ? `GPS blocked — centered on ${detected.label} via network. Use Drop Pin or Search to refine.`
+            : `GPS unavailable — centered on ${detected.label} via network. Use Drop Pin or Search to refine.`,
+        );
       } else {
+        setLocationSource('fallback');
+        setLocationNotice('GPS unavailable — search any neighborhood or tap Drop Pin.');
         if (detected.errorReason === 'denied') {
-          showToast('Location permission denied. Search any city above to move the map.');
+          showToast('Location permission denied. Search any area or use Drop Pin.');
         } else if (detected.errorReason === 'timeout') {
-          showToast('GPS request timed out. Try again or search your city above.');
+          showToast('GPS request timed out. Try Drop Pin or search your area above.');
         } else {
-          showToast('Location unavailable on this device. Search your city above.');
+          showToast('Location unavailable on this device. Use Drop Pin or search above.');
         }
       }
     } catch {
+      showToast('Could not detect GPS. Search your city above or use Drop Pin.');
+    } finally {
       setIsLocating(false);
-      showToast('Could not detect GPS. Search any city above to move the map.');
     }
   }, [applyLocationSelection, showToast]);
+
+  const handleMapLocationPick = useCallback(
+    async (lat: number, lng: number) => {
+      setPinDropMode(false);
+      setIsLocating(true);
+      try {
+        const rev = await reverseGeocode(lat, lng);
+        setLocationNotice(`Exact pin set near ${rev.label}.`);
+        await applyLocationSelection(
+          {
+            label: rev.label,
+            city: rev.city,
+            lat,
+            lng,
+          },
+          true,
+          'manual',
+        );
+        showToast(`Pinned location near ${rev.label}.`);
+      } catch {
+        const fallbackLabel = `Pinned (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
+        setLocationNotice(`Exact pin set at ${lat.toFixed(3)}, ${lng.toFixed(3)}.`);
+        await applyLocationSelection(
+          { label: fallbackLabel, city: 'Pinned Area', lat, lng },
+          true,
+          'manual',
+        );
+        showToast(`Pinned location at ${lat.toFixed(3)}, ${lng.toFixed(3)}.`);
+      } finally {
+        setIsLocating(false);
+      }
+    },
+    [applyLocationSelection, showToast],
+  );
 
   // Real auto-location on startup: GPS if already granted, else Cloudflare /api/my-location edge IP
   useEffect(() => {
@@ -462,8 +537,14 @@ export const App: React.FC = () => {
         const perm = await checkGeolocationPermission();
         if (!mounted) return;
         if (perm === 'granted') {
-          const gpsLoc = await detectUserLocation();
+          const gpsLoc = await detectUserLocation(5000);
           if (mounted && (gpsLoc.source === 'gps' || gpsLoc.source === 'edge-ip')) {
+            setLocationSource(gpsLoc.source);
+            setLocationNotice(
+              gpsLoc.source === 'gps'
+                ? `Exact GPS active near ${gpsLoc.label}.`
+                : `Approximate area via network (${gpsLoc.label}). Search or Drop Pin for exact street.`,
+            );
             await applyLocationSelection(
               {
                 label: gpsLoc.label,
@@ -471,7 +552,8 @@ export const App: React.FC = () => {
                 lat: gpsLoc.lat,
                 lng: gpsLoc.lng,
               },
-              true
+              true,
+              gpsLoc.source,
             );
             return;
           }
@@ -479,6 +561,10 @@ export const App: React.FC = () => {
 
         const edgeLoc = await detectEdgeLocation();
         if (mounted && edgeLoc) {
+          setLocationSource('edge-ip');
+          setLocationNotice(
+            `Estimated via network (${edgeLoc.label}). Tap Locate Me for GPS or Drop Pin.`,
+          );
           await applyLocationSelection(
             {
               label: edgeLoc.label,
@@ -486,7 +572,8 @@ export const App: React.FC = () => {
               lat: edgeLoc.lat,
               lng: edgeLoc.lng,
             },
-            true
+            true,
+            'edge-ip',
           );
         }
       } catch {
@@ -941,10 +1028,14 @@ export const App: React.FC = () => {
                 viewMode={viewMode}
                 liveTrace={liveTrace}
                 isLocating={isLocating}
+                locationSource={locationSource}
+                locationNotice={locationNotice}
+                pinDropMode={pinDropMode}
                 partnerJoined={Boolean(activeThread.partnerJoined)}
                 partnerName={activeThread.partnerName || 'Maya'}
-                onSelectLocation={(loc) => void applyLocationSelection(loc)}
+                onSelectLocation={(loc) => void applyLocationSelection(loc, false, 'manual')}
                 onAutoDetectLocation={() => void handleAutoDetectLocation()}
+                onTogglePinDrop={() => setPinDropMode((v) => !v)}
                 onThemeChange={(theme) => setSettings((prev) => ({ ...prev, theme }))}
                 onFontChange={(fontPairing) => setSettings((prev) => ({ ...prev, fontPairing }))}
                 onViewModeChange={setViewMode}
@@ -957,6 +1048,12 @@ export const App: React.FC = () => {
                 midpoint={activeThread.midpoint || DEFAULT_MIDPOINT}
                 theme={settings.theme}
                 savedOnly={savedOnly}
+                cameraNonce={cameraNonce}
+                isLocating={isLocating}
+                pinDropMode={pinDropMode}
+                onLocateMe={() => void handleAutoDetectLocation()}
+                onPickMapLocation={(lat, lng) => void handleMapLocationPick(lat, lng)}
+                onCancelPinDrop={() => setPinDropMode(false)}
                 onToggleSavedOnly={() => setSavedOnly((prev) => !prev)}
                 onSelectPlace={handleSelectPlace}
               />
@@ -1010,11 +1107,15 @@ export const App: React.FC = () => {
                   viewMode={viewMode}
                   liveTrace={liveTrace}
                   isLocating={isLocating}
+                  locationSource={locationSource}
+                  locationNotice={locationNotice}
+                  pinDropMode={pinDropMode}
                   partnerJoined={Boolean(activeThread.partnerJoined)}
                   partnerName={activeThread.partnerName || 'Maya'}
                   isIos={true}
-                  onSelectLocation={(loc) => void applyLocationSelection(loc)}
+                  onSelectLocation={(loc) => void applyLocationSelection(loc, false, 'manual')}
                   onAutoDetectLocation={() => void handleAutoDetectLocation()}
+                  onTogglePinDrop={() => setPinDropMode((v) => !v)}
                   onThemeChange={(theme) => setSettings((prev) => ({ ...prev, theme }))}
                   onFontChange={(fontPairing) => setSettings((prev) => ({ ...prev, fontPairing }))}
                   onViewModeChange={setViewMode}
@@ -1053,6 +1154,12 @@ export const App: React.FC = () => {
                   theme={settings.theme}
                   savedOnly={savedOnly}
                   compactIos={true}
+                  cameraNonce={cameraNonce}
+                  isLocating={isLocating}
+                  pinDropMode={pinDropMode}
+                  onLocateMe={() => void handleAutoDetectLocation()}
+                  onPickMapLocation={(lat, lng) => void handleMapLocationPick(lat, lng)}
+                  onCancelPinDrop={() => setPinDropMode(false)}
                   onToggleSavedOnly={() => setSavedOnly((prev) => !prev)}
                   onSelectPlace={handleSelectPlace}
                 />

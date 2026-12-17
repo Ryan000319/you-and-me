@@ -26,11 +26,15 @@ interface DynamicIslandProps {
   viewMode: 'desktop' | 'mobile';
   liveTrace: DiscoveryTrace | null;
   isLocating: boolean;
+  locationSource?: 'gps' | 'edge-ip' | 'manual' | 'fallback';
+  locationNotice?: string | null;
+  pinDropMode?: boolean;
   partnerJoined: boolean;
   partnerName: string;
   isIos?: boolean;
   onSelectLocation: (loc: { label: string; city: string; lat: number; lng: number }) => void;
   onAutoDetectLocation: () => void;
+  onTogglePinDrop?: () => void;
   onThemeChange: (theme: ThemeKey) => void;
   onFontChange: (font: FontPairingKey) => void;
   onViewModeChange: (mode: 'desktop' | 'mobile') => void;
@@ -62,11 +66,15 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   viewMode,
   liveTrace,
   isLocating,
+  locationSource = 'edge-ip',
+  locationNotice = null,
+  pinDropMode = false,
   partnerJoined,
   partnerName,
   isIos = false,
   onSelectLocation,
   onAutoDetectLocation,
+  onTogglePinDrop,
   onThemeChange,
   onFontChange,
   onViewModeChange,
@@ -331,7 +339,44 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
               )}
               <span>{isLocating ? 'Detecting GPS...' : 'Locate Me'}</span>
             </button>
+
+            {onTogglePinDrop && (
+              <button
+                type="button"
+                className={pinDropMode ? 'btn-primary' : 'btn-soft'}
+                style={{ height: 38, padding: '0 11px', whiteSpace: 'nowrap' }}
+                onClick={() => {
+                  onTogglePinDrop();
+                  setExpanded(false);
+                }}
+              >
+                <MapPin size={14} strokeWidth={2} />
+                <span>Drop Pin</span>
+              </button>
+            )}
           </form>
+
+          {locationNotice && (
+            <div
+              style={{
+                padding: '7px 10px',
+                borderRadius: 10,
+                background:
+                  locationSource === 'gps' || locationSource === 'manual'
+                    ? 'var(--secondary-wash)'
+                    : 'var(--accent-wash)',
+                color:
+                  locationSource === 'gps' || locationSource === 'manual'
+                    ? 'var(--secondary)'
+                    : 'var(--ink-secondary)',
+                fontSize: 12.5,
+                fontWeight: 600,
+                lineHeight: 1.35,
+              }}
+            >
+              {locationNotice}
+            </div>
+          )}
 
           {/* Search Autocomplete Results */}
           {(searching || results.length > 0 || (query.trim().length > 0 && hasSearched)) && (

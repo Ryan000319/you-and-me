@@ -838,13 +838,57 @@ export async function checkGeolocationPermission(): Promise<
   }
 }
 
+function requestGeolocationOnce(
+  options: PositionOptions,
+  hardTimeoutMs: number,
+): Promise<GeolocationPosition> {
+  return new Promise<GeolocationPosition>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject({ code: 3, message: 'Geolocation request timed out.' });
+      }
+    }, hardTimeoutMs);
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(pos);
+          }
+        },
+        (err) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        },
+        options,
+      );
+    } catch (syncErr) {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(syncErr);
+      }
+    }
+  });
+}
+
 /**
- * Wraps `navigator.geolocation.getCurrentPosition` (15s timeout so user can tap Allow)
- * + `reverseGeocode`. If GPS fails or is denied, tries Cloudflare Edge `/api/my-location`
- * BEFORE falling back gracefully to Nakameguro, returning `errorReason` for clear UI feedback.
+ * Wraps `navigator.geolocation.getCurrentPosition` with a hard JS timeout race (so suppressed
+ * browser prompts never hang `Detecting GPS...` forever) + `reverseGeocode`.
+ * Tries high-accuracy GPS first, retries coarse geolocation on POSITION_UNAVAILABLE (`code === 2`),
+ * and falls back cleanly to Cloudflare Edge `/api/my-location` or DEFAULT_FALLBACK_LOCATION.
  */
-export async function detectUserLocation(): Promise<DetectedUserLocation> {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+export async function detectUserLocation(
+  gpsTimeoutMs = 6000,
+): Promise<DetectedUserLocation> {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator) || !navigator.geolocation) {
     const edge = await detectEdgeLocation();
     if (edge) {
       return { ...edge, errorReason: 'unavailable' };
@@ -853,15 +897,31 @@ export async function detectUserLocation(): Promise<DetectedUserLocation> {
   }
 
   try {
-    const position = await new Promise<GeolocationPosition>(
-      (resolve, reject) => {
-        navigator.geolocation.getCurrentPosition(resolve, reject, {
-          enableHighAccuracy: false,
-          timeout: 15000,
-          maximumAge: 180000,
-        });
-      },
-    );
+    let position: GeolocationPosition;
+    try {
+      position = await requestGeolocationOnce(
+        {
+          enableHighAccuracy: true,
+          timeout: gpsTimeoutMs,
+          maximumAge: 60000,
+        },
+        gpsTimeoutMs + 500,
+      );
+    } catch (firstErr) {
+      const geoFirst = firstErr as { code?: number } | null;
+      if (geoFirst?.code === 2) {
+        position = await requestGeolocationOnce(
+          {
+            enableHighAccuracy: false,
+            timeout: 3000,
+            maximumAge: 300000,
+          },
+          3500,
+        );
+      } else {
+        throw firstErr;
+      }
+    }
 
     const lat = Number(position.coords.latitude.toFixed(6));
     const lng = Number(position.coords.longitude.toFixed(6));

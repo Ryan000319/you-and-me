@@ -12,6 +12,9 @@ import {
   Soup,
   Utensils,
   Wine,
+  Loader2,
+  MapPin,
+  X,
 } from 'lucide-react';
 import type { MidpointInfo, Place, ThemeKey } from '../types';
 
@@ -27,6 +30,12 @@ interface MapCanvasProps {
   theme: ThemeKey;
   savedOnly: boolean;
   compactIos?: boolean;
+  cameraNonce?: number;
+  isLocating?: boolean;
+  pinDropMode?: boolean;
+  onLocateMe?: () => void;
+  onPickMapLocation?: (lat: number, lng: number) => void;
+  onCancelPinDrop?: () => void;
   onToggleSavedOnly: () => void;
   onSelectPlace: (placeId: string) => void;
 }
@@ -351,6 +360,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   theme,
   savedOnly,
   compactIos = false,
+  cameraNonce = 0,
+  isLocating = false,
+  pinDropMode = false,
+  onLocateMe,
+  onPickMapLocation,
+  onCancelPinDrop,
   onToggleSavedOnly,
   onSelectPlace,
 }) => {
@@ -364,8 +379,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const mapStyleModeRef = useRef<MapStyleMode>('3d');
   const lastCameraGroupRef = useRef<string>('');
   const latestMidpointRef = useRef<MidpointInfo>(midpoint);
+  const pinDropModeRef = useRef<boolean>(pinDropMode);
+  const onPickMapLocationRef = useRef(onPickMapLocation);
   mapStyleModeRef.current = mapStyleMode;
   latestMidpointRef.current = midpoint;
+  pinDropModeRef.current = pinDropMode;
+  onPickMapLocationRef.current = onPickMapLocation;
 
   const [useFallback, setUseFallback] = useState<boolean>(() => !detectWebGLSupport());
   const [mapLoaded, setMapLoaded] = useState(false);
@@ -527,6 +546,15 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         );
       });
 
+      map.on('click', (ev) => {
+        if (pinDropModeRef.current && onPickMapLocationRef.current) {
+          onPickMapLocationRef.current(
+            Number(ev.lngLat.lat.toFixed(6)),
+            Number(ev.lngLat.lng.toFixed(6)),
+          );
+        }
+      });
+
       mapRef.current = map;
     } catch {
       window.clearTimeout(loadGuardTimer);
@@ -597,7 +625,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       });
     }
 
-    const groupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}`;
+    const groupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}|${cameraNonce}`;
     lastCameraGroupRef.current = groupKey;
 
     const is3d = mapStyleModeRef.current === '3d';
@@ -640,7 +668,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         essential: true,
       });
     }
-  }, [midpoint.lat, midpoint.lng, visiblePlacesKey, mapLoaded, useFallback, compactIos, defaultZoom]);
+  }, [midpoint.lat, midpoint.lng, visiblePlacesKey, cameraNonce, mapLoaded, useFallback, compactIos, defaultZoom]);
 
   // Sync HTML markers with clean teardown (zero ghost pins)
   useEffect(() => {
@@ -700,7 +728,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || useFallback || !selectedPlaceId) return;
-    const currentGroupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}`;
+    const currentGroupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}|${cameraNonce}`;
     if (lastCameraGroupRef.current !== currentGroupKey) {
       return;
     }
@@ -801,11 +829,16 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
             <button
               type="button"
               className="map-tool-btn"
-              onClick={handleRecenter}
-              title="Center on Halfway for us"
-              aria-label="Center on Halfway for us"
+              disabled={isLocating}
+              onClick={() => (onLocateMe ? onLocateMe() : handleRecenter())}
+              title="Locate Me (GPS)"
+              aria-label="Locate Me (GPS)"
             >
-              <Crosshair size={16} strokeWidth={1.85} />
+              {isLocating ? (
+                <Loader2 size={16} strokeWidth={2} className="spin-icon" />
+              ) : (
+                <Crosshair size={16} strokeWidth={1.85} />
+              )}
             </button>
 
             <button
@@ -822,10 +855,51 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         )}
       </div>
 
+      {pinDropMode && (
+        <div
+          role="status"
+          style={{
+            position: 'absolute',
+            top: compactIos ? 94 : 68,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 18,
+            background: 'var(--bg-elevated)',
+            border: '1.5px solid var(--accent)',
+            boxShadow: 'var(--shadow-float)',
+            borderRadius: 999,
+            padding: '7px 10px 7px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 9,
+            fontSize: 13.5,
+            fontWeight: 700,
+            color: 'var(--ink-primary)',
+            whiteSpace: 'nowrap',
+            maxWidth: 'calc(100% - 24px)',
+          }}
+        >
+          <MapPin size={15} strokeWidth={2.1} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <span>Click anywhere on the map to set your exact location</span>
+          {onCancelPinDrop && (
+            <button
+              type="button"
+              className="btn-soft"
+              style={{ height: 26, padding: '0 9px', fontSize: 12.5 }}
+              onClick={onCancelPinDrop}
+            >
+              <X size={13} strokeWidth={2} />
+              <span>Cancel</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {!useFallback && (
         <div
           ref={mapHostRef}
           className={`maplibre-host${mapStyleMode === 'satellite' ? ' is-satellite' : ''}`}
+          style={pinDropMode ? { cursor: 'crosshair' } : undefined}
         />
       )}
 
@@ -835,6 +909,12 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           style={{
             background:
               mapStyleMode === 'satellite' ? '#1E2A2B' : 'var(--cart-land)',
+            ...(pinDropMode ? { cursor: 'crosshair' } : {}),
+          }}
+          onClick={() => {
+            if (pinDropMode && onPickMapLocation) {
+              onPickMapLocation(midpoint.lat, midpoint.lng);
+            }
           }}
         >
           <svg
