@@ -362,7 +362,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
 
   const [mapStyleMode, setMapStyleMode] = useState<MapStyleMode>('3d');
   const mapStyleModeRef = useRef<MapStyleMode>('3d');
+  const lastCameraGroupRef = useRef<string>('');
+  const latestMidpointRef = useRef<MidpointInfo>(midpoint);
   mapStyleModeRef.current = mapStyleMode;
+  latestMidpointRef.current = midpoint;
 
   const [useFallback, setUseFallback] = useState<boolean>(() => !detectWebGLSupport());
   const [mapLoaded, setMapLoaded] = useState(false);
@@ -372,9 +375,18 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     const activeSet = new Set(activePlaceIds);
     return places.filter((p) => {
       if (savedOnly) return Boolean(p.saved);
+      if (activeSet.size === 0) return false;
       return activeSet.has(p.id);
     });
   }, [places, activePlaceIds, savedOnly]);
+
+  const visiblePlacesKey = useMemo(
+    () =>
+      visiblePlaces
+        .map((p) => `${p.id}:${p.lat.toFixed(4)},${p.lng.toFixed(4)}`)
+        .join('|'),
+    [visiblePlaces]
+  );
 
   const defaultZoom = compactIos ? 14.4 : 15.1;
 
@@ -395,13 +407,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }, 2500);
 
     try {
+      const initialMid = latestMidpointRef.current;
       map = new maplibregl.Map({
         container: mapHostRef.current,
         style: OPENFREEMAP_LIBERTY_STYLE,
-        center: [midpoint.lng, midpoint.lat],
+        center: [initialMid.lng, initialMid.lat],
         zoom: defaultZoom,
-        pitch: PITCH_3D,
-        bearing: BEARING_3D,
+        pitch: mapStyleModeRef.current === '3d' ? PITCH_3D : 0,
+        bearing: mapStyleModeRef.current === '3d' ? BEARING_3D : 0,
         maxPitch: 65,
         attributionControl: false,
       });
@@ -559,7 +572,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }
   };
 
-  // Update GeoJSON couple path & flyTo when midpoint changes (Locate Me / City search)
+  // Update GeoJSON couple path & smoothly reframe camera when midpoint or visible places change
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || useFallback) return;
@@ -583,27 +596,64 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         ],
       });
     }
-    const is3d = mapStyleModeRef.current === '3d';
-    map.flyTo({
-      center: [midpoint.lng, midpoint.lat],
-      zoom: defaultZoom,
-      pitch: is3d ? PITCH_3D : 0,
-      bearing: is3d ? BEARING_3D : 0,
-      padding: compactIos
-        ? { top: 88, bottom: 370, left: 36, right: 36 }
-        : { top: 76, bottom: 250, left: 40, right: 56 },
-      duration: 750,
-      essential: true,
-    });
-  }, [midpoint.lat, midpoint.lng, mapLoaded, useFallback, compactIos, defaultZoom]);
 
-  // Sync HTML markers
+    const groupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}`;
+    lastCameraGroupRef.current = groupKey;
+
+    const is3d = mapStyleModeRef.current === '3d';
+    const camPadding = compactIos
+      ? { top: 88, bottom: 370, left: 36, right: 36 }
+      : { top: 76, bottom: 250, left: 40, right: 56 };
+
+    const nearbyVisible = visiblePlaces.filter(
+      (p) =>
+        Number.isFinite(p.lat) &&
+        Number.isFinite(p.lng) &&
+        Math.hypot(p.lat - midpoint.lat, p.lng - midpoint.lng) < 0.35
+    );
+
+    if (nearbyVisible.length >= 2) {
+      const bounds = new maplibregl.LngLatBounds();
+      bounds.extend([midpoint.lng, midpoint.lat]);
+      for (const p of nearbyVisible) {
+        bounds.extend([p.lng, p.lat]);
+      }
+      map.fitBounds(bounds, {
+        padding: camPadding,
+        maxZoom: compactIos ? 14.6 : 15.2,
+        pitch: is3d ? PITCH_3D : 0,
+        bearing: is3d ? BEARING_3D : 0,
+        duration: 750,
+        essential: true,
+      });
+    } else {
+      const focusTarget = nearbyVisible[0];
+      map.flyTo({
+        center: focusTarget
+          ? [focusTarget.lng, focusTarget.lat]
+          : [midpoint.lng, midpoint.lat],
+        zoom: defaultZoom,
+        pitch: is3d ? PITCH_3D : 0,
+        bearing: is3d ? BEARING_3D : 0,
+        padding: camPadding,
+        duration: 750,
+        essential: true,
+      });
+    }
+  }, [midpoint.lat, midpoint.lng, visiblePlacesKey, mapLoaded, useFallback, compactIos, defaultZoom]);
+
+  // Sync HTML markers with clean teardown (zero ghost pins)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || useFallback) return;
 
     markersRef.current.forEach((m) => m.remove());
     markersRef.current = [];
+    if (mapHostRef.current) {
+      mapHostRef.current
+        .querySelectorAll('.maplibregl-marker')
+        .forEach((el) => el.remove());
+    }
 
     const midEl = document.createElement('div');
     midEl.className = 'ym-midpoint';
@@ -616,6 +666,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     markersRef.current.push(midMarker);
 
     visiblePlaces.forEach((place, idx) => {
+      if (!Number.isFinite(place.lat) || !Number.isFinite(place.lng)) return;
       const isSelected = place.id === selectedPlaceId;
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -645,12 +696,18 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     });
   }, [visiblePlaces, selectedPlaceId, midpoint, useFallback, mapLoaded, theme, onSelectPlace]);
 
-  // Smooth flyTo when selecting a specific place
+  // Smooth flyTo when user picks a specific place within the current view
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || useFallback || !selectedPlaceId) return;
-    const target = places.find((p) => p.id === selectedPlaceId);
-    if (!target) return;
+    if (!map || !mapLoaded || useFallback || !selectedPlaceId) return;
+    const currentGroupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}`;
+    if (lastCameraGroupRef.current !== currentGroupKey) {
+      return;
+    }
+    const target =
+      visiblePlaces.find((p) => p.id === selectedPlaceId) ||
+      places.find((p) => p.id === selectedPlaceId);
+    if (!target || !Number.isFinite(target.lat) || !Number.isFinite(target.lng)) return;
     const is3d = mapStyleModeRef.current === '3d';
     map.flyTo({
       center: [target.lng, target.lat],
@@ -663,7 +720,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       duration: 650,
       essential: true,
     });
-  }, [selectedPlaceId, places, useFallback, compactIos]);
+  }, [selectedPlaceId, mapLoaded, useFallback, compactIos]);
 
   const handleRecenter = () => {
     if (mapRef.current && !useFallback) {

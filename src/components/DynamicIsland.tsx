@@ -75,7 +75,11 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<GeocodedLocation[]>([]);
   const [searching, setSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
   const anchorRef = useRef<HTMLDivElement | null>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const lastSearchedQueryRef = useRef<string>('');
+  const searchSeqRef = useRef<number>(0);
 
   // Close on outside click or Escape
   useEffect(() => {
@@ -105,26 +109,51 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed || !expanded) {
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
       setResults([]);
+      setSearching(false);
+      setHasSearched(false);
+      lastSearchedQueryRef.current = '';
       return;
     }
+
     let cancelled = false;
-    const timer = window.setTimeout(() => {
+    const seq = ++searchSeqRef.current;
+    setHasSearched(false);
+
+    debounceTimerRef.current = window.setTimeout(() => {
       setSearching(true);
       searchLocations(trimmed, 4)
         .then((items) => {
-          if (!cancelled) setResults(items);
+          if (!cancelled && seq === searchSeqRef.current) {
+            setResults(items);
+            lastSearchedQueryRef.current = trimmed.toLowerCase();
+            setHasSearched(true);
+          }
         })
         .catch(() => {
-          if (!cancelled) setResults([]);
+          if (!cancelled && seq === searchSeqRef.current) {
+            setResults([]);
+            lastSearchedQueryRef.current = trimmed.toLowerCase();
+            setHasSearched(true);
+          }
         })
         .finally(() => {
-          if (!cancelled) setSearching(false);
+          if (!cancelled && seq === searchSeqRef.current) {
+            setSearching(false);
+          }
         });
     }, 220);
+
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
+      if (debounceTimerRef.current) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
     };
   }, [query, expanded]);
 
@@ -156,23 +185,57 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
     e.preventDefault();
     const trimmed = query.trim();
     if (!trimmed) return;
-    if (results.length > 0) {
+
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    if (
+      results.length > 0 &&
+      lastSearchedQueryRef.current === trimmed.toLowerCase()
+    ) {
       const top = results[0];
       onSelectLocation({ label: top.label, city: top.city, lat: top.lat, lng: top.lng });
       setQuery('');
+      setResults([]);
+      setHasSearched(false);
       setExpanded(false);
       return;
     }
+
+    const seq = ++searchSeqRef.current;
     setSearching(true);
+    setHasSearched(false);
     try {
+      const items = await searchLocations(trimmed, 4);
+      if (seq !== searchSeqRef.current) return;
+      if (items.length > 0) {
+        const top = items[0];
+        onSelectLocation({ label: top.label, city: top.city, lat: top.lat, lng: top.lng });
+        setQuery('');
+        setResults([]);
+        setHasSearched(false);
+        setExpanded(false);
+        return;
+      }
       const hit = await geocodeLocation(trimmed);
+      if (seq !== searchSeqRef.current) return;
       if (hit) {
         onSelectLocation({ label: hit.label, city: hit.city, lat: hit.lat, lng: hit.lng });
         setQuery('');
+        setResults([]);
+        setHasSearched(false);
         setExpanded(false);
+      } else {
+        setResults([]);
+        lastSearchedQueryRef.current = trimmed.toLowerCase();
+        setHasSearched(true);
       }
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) {
+        setSearching(false);
+      }
     }
   };
 
@@ -204,8 +267,12 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
           </>
         ) : (
           <>
-            <MapPin size={15} strokeWidth={2} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-            <span>Near {shortArea}</span>
+            {isLocating ? (
+              <Loader2 size={15} strokeWidth={2} className="spin-icon" style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            ) : (
+              <MapPin size={15} strokeWidth={2} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            )}
+            <span>{isLocating ? 'Detecting GPS...' : `Near ${shortArea}`}</span>
             {partnerJoined ? (
               <span className="monogram-stack" aria-hidden="true" style={{ marginLeft: 2 }}>
                 <span className="monogram-ring" style={{ width: 20, height: 20, fontSize: 11.5 }}>
@@ -250,7 +317,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
             <button
               type="button"
               className="btn-primary"
-              style={{ height: 38, padding: '0 13px' }}
+              style={{ height: 38, padding: '0 13px', whiteSpace: 'nowrap' }}
               disabled={isLocating}
               onClick={() => {
                 onAutoDetectLocation();
@@ -258,39 +325,53 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
               }}
             >
               {isLocating ? (
-                <Loader2 size={15} strokeWidth={2} />
+                <Loader2 size={15} strokeWidth={2} className="spin-icon" />
               ) : (
                 <LocateFixed size={15} strokeWidth={2} />
               )}
-              <span>Locate Me</span>
+              <span>{isLocating ? 'Detecting GPS...' : 'Locate Me'}</span>
             </button>
           </form>
 
           {/* Search Autocomplete Results */}
-          {(results.length > 0 || searching) && (
-            <div className="island-results-list">
-              {results.map((loc) => (
-                <button
-                  key={`${loc.label}-${loc.lat}-${loc.lng}`}
-                  type="button"
-                  className="island-result-btn"
-                  onClick={() => {
-                    onSelectLocation({
-                      label: loc.label,
-                      city: loc.city,
-                      lat: loc.lat,
-                      lng: loc.lng,
-                    });
-                    setQuery('');
-                    setExpanded(false);
-                  }}
-                >
-                  <span style={{ fontWeight: 700 }}>{loc.label}</span>
-                  <span style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                    {loc.country}
-                  </span>
-                </button>
-              ))}
+          {(searching || results.length > 0 || (query.trim().length > 0 && hasSearched)) && (
+            <div className="island-results-list" role="region" aria-live="polite">
+              {searching && (
+                <div className="island-result-status">
+                  <Loader2 size={14} strokeWidth={2} className="spin-icon" />
+                  <span>Searching...</span>
+                </div>
+              )}
+              {!searching && results.length === 0 && hasSearched && (
+                <div className="island-result-status">
+                  <span>No matching area found</span>
+                </div>
+              )}
+              {!searching &&
+                results.map((loc) => (
+                  <button
+                    key={`${loc.label}-${loc.lat}-${loc.lng}`}
+                    type="button"
+                    className="island-result-btn"
+                    onClick={() => {
+                      onSelectLocation({
+                        label: loc.label,
+                        city: loc.city,
+                        lat: loc.lat,
+                        lng: loc.lng,
+                      });
+                      setQuery('');
+                      setResults([]);
+                      setHasSearched(false);
+                      setExpanded(false);
+                    }}
+                  >
+                    <span style={{ fontWeight: 700 }}>{loc.label}</span>
+                    <span style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                      {loc.country}
+                    </span>
+                  </button>
+                ))}
             </div>
           )}
 

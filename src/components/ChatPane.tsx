@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   UserPlus,
   ArrowUp,
@@ -7,8 +7,9 @@ import {
   Users,
   Shuffle,
   X,
+  KeyRound,
+  AlertCircle,
 } from 'lucide-react';
-import { QUICK_CRAVING_CHIPS } from '../data/seedData';
 import type {
   AiProviderKey,
   ChatMessage,
@@ -22,6 +23,7 @@ interface ChatPaneProps {
   messages: ChatMessage[];
   places: Place[];
   activeProvider: AiProviderKey;
+  activeAreaLabel: string;
   partnerJoined: boolean;
   partnerName: string;
   liveTrace: DiscoveryTrace | null;
@@ -32,10 +34,11 @@ interface ChatPaneProps {
   onSurpriseUs: () => void;
   onFocusPlace: (placeId: string) => void;
   onOpenInviteTable: () => void;
+  onOpenAiSettings: () => void;
 }
 
 const PROVIDER_PILL_LABELS: Record<AiProviderKey, string> = {
-  demo: 'Instant AI',
+  demo: 'Live Map Search',
   gemini: 'Gemini 2.5',
   openrouter: 'OpenRouter',
   openai: 'ChatGPT',
@@ -47,6 +50,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   messages,
   places,
   activeProvider,
+  activeAreaLabel,
   partnerJoined,
   partnerName,
   liveTrace,
@@ -57,12 +61,26 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
   onSurpriseUs,
   onFocusPlace,
   onOpenInviteTable,
+  onOpenAiSettings,
 }) => {
   const [draft, setDraft] = useState('');
   const [mixerOpen, setMixerOpen] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [cravingA, setCravingA] = useState('Spicy Thai');
   const [cravingB, setCravingB] = useState('Handmade Pasta');
   const feedRef = useRef<HTMLDivElement | null>(null);
+
+  const shortArea = activeAreaLabel.split(',')[0].trim() || 'nearby';
+  const dynamicCravingChips = useMemo(
+    () => [
+      `Cozy coffee in ${shortArea}`,
+      'Best ramen nearby',
+      'Romantic dinner spot',
+      'Late-night bites',
+      `Matcha & dessert in ${shortArea}`,
+    ],
+    [shortArea]
+  );
 
   useEffect(() => {
     if (feedRef.current) {
@@ -158,6 +176,33 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         </div>
       )}
 
+      {/* Sleek Dismissible Live Map Search Banner */}
+      {activeProvider === 'demo' && !bannerDismissed && (
+        <div className="chat-mode-banner" role="status">
+          <span className="chat-mode-banner-text">
+            Live Map Search active — Connect your free Gemini key or OpenRouter for full AI
+          </span>
+          <div className="chat-mode-banner-actions">
+            <button
+              type="button"
+              className="chat-mode-connect-btn"
+              onClick={onOpenAiSettings}
+            >
+              <KeyRound size={12} strokeWidth={2.1} />
+              <span>Connect AI</span>
+            </button>
+            <button
+              type="button"
+              className="chat-mode-dismiss-btn"
+              onClick={() => setBannerDismissed(true)}
+              aria-label="Dismiss Live Map Search notice"
+            >
+              <X size={13} strokeWidth={2} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Spacious Message Feed */}
       <div ref={feedRef} className="chat-feed">
         {messages.map((msg) => {
@@ -202,7 +247,28 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                 <DiscoveryFlow trace={msg.discoveryTrace} isLive={false} />
               )}
 
-              <div className="msg-bubble">{msg.text}</div>
+              <div className={`msg-bubble${msg.isError ? ' is-error' : ''}`}>
+                {msg.isError && (
+                  <div className="msg-error-head">
+                    <AlertCircle size={15} strokeWidth={2.1} />
+                    <span>AI Provider Needs Attention</span>
+                  </div>
+                )}
+                <span>{msg.text}</span>
+                {msg.isError && (
+                  <div style={{ marginTop: 10 }}>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ height: 34, padding: '0 13px', fontSize: 13.5 }}
+                      onClick={onOpenAiSettings}
+                    >
+                      <KeyRound size={14} strokeWidth={2} />
+                      <span>Open AI Settings</span>
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {msg.role === 'assistant' && msg.placeIds && msg.placeIds.length > 0 && (
                 <div className="chat-picks">
@@ -216,7 +282,13 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
                         className="chat-pick-btn"
                         onClick={() => onFocusPlace(p.id)}
                       >
-                        <img src={p.image} alt={p.name} className="chat-pick-img" />
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          width={44}
+                          height={44}
+                          className="chat-pick-img"
+                        />
                         <div style={{ minWidth: 0 }}>
                           <div className="chat-pick-name">{p.name}</div>
                           <div className="chat-pick-sub tabular">
@@ -292,7 +364,7 @@ export const ChatPane: React.FC<ChatPaneProps> = ({
         )}
 
         <div className="chips-rail">
-          {QUICK_CRAVING_CHIPS.map((chip) => (
+          {dynamicCravingChips.map((chip) => (
             <button
               key={chip}
               type="button"

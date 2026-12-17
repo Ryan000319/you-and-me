@@ -14,7 +14,7 @@ interface HeaderProps {
 }
 
 const PROVIDER_LABELS: Record<AiProviderKey, string> = {
-  demo: 'Instant AI',
+  demo: 'Live Map Search',
   gemini: 'Gemini',
   openrouter: 'OpenRouter',
   openai: 'ChatGPT',

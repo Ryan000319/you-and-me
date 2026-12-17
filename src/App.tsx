@@ -14,9 +14,21 @@ import {
 import {
   checkGeolocationPermission,
   createMidpointAroundArea,
+  detectEdgeLocation,
   detectUserLocation,
   fetchNearbyDiningPlaces,
+  haversineDistanceKm,
 } from './services/geocoding';
+import {
+  createSharedRoom,
+  getSyncMode,
+  joinSharedRoom,
+  leaveSharedRoom,
+  pushRoomMessage,
+  syncRoomMapState,
+  type RoomStateSnapshot,
+  type SyncMode,
+} from './services/roomSync';
 import {
   loadCustomPlaces,
   loadSavedPlaceIds,
@@ -96,8 +108,13 @@ export const App: React.FC = () => {
   const [isBusy, setIsBusy] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'apps' | 'ai' | 'style'>('apps');
   const [inviteTableOpen, setInviteTableOpen] = useState(false);
   const [dateInvitePlaceId, setDateInvitePlaceId] = useState<string | null>(null);
+
+  const [syncMode, setSyncMode] = useState<SyncMode>(() => getSyncMode());
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [roomParticipants, setRoomParticipants] = useState<string[]>(['You']);
 
   const [iosTab, setIosTab] = useState<'place' | 'chat'>('place');
   const [iosSheetState, setIosSheetState] = useState<'peek' | 'half' | 'full'>('half');
@@ -106,6 +123,13 @@ export const App: React.FC = () => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const surpriseIdxRef = useRef(0);
+  const activeRoomIdRef = useRef<string | null>(null);
+  activeRoomIdRef.current = activeRoomId;
+
+  const openSettings = useCallback((tab: 'apps' | 'ai' | 'style' = 'apps') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -153,7 +177,72 @@ export const App: React.FC = () => {
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [dateInvitePlaceId, inviteTableOpen, settingsOpen, iosDrawerOpen]);
 
-  // Handle ?code=... (OpenRouter PKCE callback) and ?table=... (Shared table URL)
+  // Apply incoming shared-table snapshot (BroadcastChannel or Firebase Spark)
+  const applyRoomSnapshot = useCallback((snapshot: RoomStateSnapshot) => {
+    if (snapshot.places && snapshot.places.length > 0) {
+      setCustomPlaces((prev) => {
+        const map = new Map(prev.map((p) => [p.id, p]));
+        let changed = false;
+        for (const p of snapshot.places) {
+          if (!map.has(p.id)) {
+            map.set(p.id, p);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(map.values()) : prev;
+      });
+    }
+
+    if (snapshot.activeLocation) {
+      setActiveLocation((prev) => {
+        if (
+          prev.label === snapshot.activeLocation?.label &&
+          Math.abs(prev.lat - snapshot.activeLocation.lat) < 0.0002 &&
+          Math.abs(prev.lng - snapshot.activeLocation.lng) < 0.0002
+        ) {
+          return prev;
+        }
+        return snapshot.activeLocation!;
+      });
+    }
+
+    if (Array.isArray(snapshot.participants) && snapshot.participants.length > 0) {
+      setRoomParticipants(snapshot.participants);
+    }
+
+    setThreads((prev) =>
+      prev.map((t) => {
+        if (t.roomSlug !== snapshot.roomId && t.id !== activeThreadId) {
+          return t;
+        }
+        const existingMap = new Map(t.messages.map((m) => [m.id, m]));
+        for (const incoming of snapshot.messages || []) {
+          existingMap.set(incoming.id, incoming);
+        }
+        const mergedMessages = Array.from(existingMap.values());
+        const otherGuest = (snapshot.participants || []).find(
+          (name) => name !== 'You'
+        );
+        return {
+          ...t,
+          roomSlug: snapshot.roomId,
+          roomCode: snapshot.roomCode || t.roomCode,
+          partnerJoined:
+            Boolean(t.partnerJoined) || (snapshot.participants?.length || 0) > 1,
+          partnerName: otherGuest || t.partnerName || 'Maya',
+          activePlaceIds:
+            snapshot.activePlaceIds && snapshot.activePlaceIds.length > 0
+              ? snapshot.activePlaceIds
+              : t.activePlaceIds,
+          selectedPlaceId: snapshot.selectedPlaceId || t.selectedPlaceId,
+          midpoint: snapshot.midpoint || t.midpoint,
+          messages: mergedMessages,
+        };
+      })
+    );
+  }, [activeThreadId]);
+
+  // Handle ?code=... (OpenRouter PKCE callback) and ?table=... (Live Shared Table URL)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -180,9 +269,31 @@ export const App: React.FC = () => {
 
     const tablePayload = parseTableFromSearch(window.location.search);
     if (tablePayload) {
-      showToast(`Joined shared table ${tablePayload.roomCode} (${tablePayload.threadTitle}).`);
+      const roomId = tablePayload.slug;
+      setActiveRoomId(roomId);
+      setThreads((prev) =>
+        prev.map((t, idx) =>
+          idx === 0
+            ? {
+                ...t,
+                title: tablePayload.threadTitle || t.title,
+                roomSlug: roomId,
+                roomCode: tablePayload.roomCode || t.roomCode,
+                partnerJoined: true,
+                partnerName: tablePayload.hostName || 'Host',
+              }
+            : t
+        )
+      );
+      joinSharedRoom(roomId, 'Guest', applyRoomSnapshot);
+      showToast(
+        `Joined shared table ${tablePayload.roomCode} (${tablePayload.threadTitle}).`
+      );
+      return () => {
+        leaveSharedRoom(roomId);
+      };
     }
-  }, [showToast]);
+  }, [showToast, applyRoomSnapshot]);
 
   // Merge seed places + discovered nearby/AI places
   const places: Place[] = useMemo(() => {
@@ -218,7 +329,8 @@ export const App: React.FC = () => {
 
   const selectedPlace = useMemo(() => {
     const id = activeThread?.selectedPlaceId || activeThread?.activePlaceIds[0];
-    return places.find((p) => p.id === id) || places[0];
+    if (!id) return null;
+    return places.find((p) => p.id === id) || null;
   }, [places, activeThread]);
 
   const updateActiveThread = useCallback(
@@ -230,30 +342,39 @@ export const App: React.FC = () => {
     [activeThread.id]
   );
 
-  // Switch active map area & fetch real nearby dining spots via Overpass/fallback
+  // Switch active map area & fetch real nearby dining spots via /api/places + OSM
   const applyLocationSelection = useCallback(
     async (loc: ActiveLocationContext, silent = false) => {
       setActiveLocation(loc);
       setIsLocating(true);
-      try {
-        const isNakameguro =
-          Math.abs(loc.lat - DEFAULT_MIDPOINT.lat) < 0.008 &&
-          Math.abs(loc.lng - DEFAULT_MIDPOINT.lng) < 0.008;
+      const isNakameguro =
+        Math.abs(loc.lat - DEFAULT_MIDPOINT.lat) < 0.008 &&
+        Math.abs(loc.lng - DEFAULT_MIDPOINT.lng) < 0.008;
+      const newMidpoint = isNakameguro
+        ? DEFAULT_MIDPOINT
+        : createMidpointAroundArea(loc.lat, loc.lng, loc.label);
 
+      // Move map midpoint right away so MapLibre flies smoothly without waiting
+      updateActiveThread((t) => ({
+        ...t,
+        midpoint: newMidpoint,
+      }));
+
+      try {
         const nearby = isNakameguro
           ? SEED_PLACES.slice(0, 4)
           : await fetchNearbyDiningPlaces(loc.lat, loc.lng, loc.label);
 
         if (nearby.length > 0) {
           setCustomPlaces((prev) => {
-            const existing = new Set([...SEED_PLACES.map((p) => p.id), ...prev.map((p) => p.id)]);
+            const existing = new Set([
+              ...SEED_PLACES.map((p) => p.id),
+              ...prev.map((p) => p.id),
+            ]);
             const additions = nearby.filter((p) => !existing.has(p.id));
             return additions.length > 0 ? [...prev, ...additions] : prev;
           });
 
-          const newMidpoint = isNakameguro
-            ? DEFAULT_MIDPOINT
-            : createMidpointAroundArea(loc.lat, loc.lng, loc.label);
           const ids = nearby.map((p) => p.id);
 
           setDesktopCardHidden(false);
@@ -264,6 +385,16 @@ export const App: React.FC = () => {
             activePlaceIds: ids,
             selectedPlaceId: ids[0],
           }));
+
+          if (activeRoomIdRef.current) {
+            void syncRoomMapState(activeRoomIdRef.current, {
+              activeLocation: loc,
+              midpoint: newMidpoint,
+              activePlaceIds: ids,
+              selectedPlaceId: ids[0],
+              places: nearby,
+            });
+          }
         }
         if (!silent) {
           showToast(`Exploring dining near ${loc.label}.`);
@@ -286,33 +417,74 @@ export const App: React.FC = () => {
           lat: detected.lat,
           lng: detected.lng,
         },
-        false
+        true
       );
+      if (detected.source === 'gps') {
+        showToast(`Located near ${detected.label} via GPS.`);
+      } else if (detected.source === 'edge-ip') {
+        if (detected.errorReason === 'denied') {
+          showToast(`GPS permission denied — centered on ${detected.label} via network.`);
+        } else if (detected.errorReason === 'timeout') {
+          showToast(`GPS timed out — centered on ${detected.label} via network.`);
+        } else {
+          showToast(`Centered on ${detected.label}.`);
+        }
+      } else {
+        if (detected.errorReason === 'denied') {
+          showToast('Location permission denied. Search any city above to move the map.');
+        } else if (detected.errorReason === 'timeout') {
+          showToast('GPS request timed out. Try again or search your city above.');
+        } else {
+          showToast('Location unavailable on this device. Search your city above.');
+        }
+      }
     } catch {
       setIsLocating(false);
-      showToast('Using Nakameguro default area.');
+      showToast('Could not detect GPS. Search any city above to move the map.');
     }
   }, [applyLocationSelection, showToast]);
 
-  // Subtle silent auto-detect on mount ONLY if geolocation permission is already granted
+  // Real auto-location on startup: GPS if already granted, else Cloudflare /api/my-location edge IP
   useEffect(() => {
+    if (standaloneInvite) return;
     let mounted = true;
-    checkGeolocationPermission()
-      .then((perm) => {
-        if (mounted && perm === 'granted') {
-          detectUserLocation()
-            .then((loc) => {
-              if (mounted && loc.source === 'gps') {
-                void applyLocationSelection(
-                  { label: loc.label, city: loc.city, lat: loc.lat, lng: loc.lng },
-                  true
-                );
-              }
-            })
-            .catch(() => {});
+    const initStartupLocation = async () => {
+      try {
+        const perm = await checkGeolocationPermission();
+        if (!mounted) return;
+        if (perm === 'granted') {
+          const gpsLoc = await detectUserLocation();
+          if (mounted && (gpsLoc.source === 'gps' || gpsLoc.source === 'edge-ip')) {
+            await applyLocationSelection(
+              {
+                label: gpsLoc.label,
+                city: gpsLoc.city,
+                lat: gpsLoc.lat,
+                lng: gpsLoc.lng,
+              },
+              true
+            );
+            return;
+          }
         }
-      })
-      .catch(() => {});
+
+        const edgeLoc = await detectEdgeLocation();
+        if (mounted && edgeLoc) {
+          await applyLocationSelection(
+            {
+              label: edgeLoc.label,
+              city: edgeLoc.city,
+              lat: edgeLoc.lat,
+              lng: edgeLoc.lng,
+            },
+            true
+          );
+        }
+      } catch {
+        // Stay gracefully on current area if offline
+      }
+    };
+    void initStartupLocation();
     return () => {
       mounted = false;
     };
@@ -328,6 +500,11 @@ export const App: React.FC = () => {
           : [placeId, ...t.activePlaceIds],
         selectedPlaceId: placeId,
       }));
+      if (activeRoomIdRef.current) {
+        void syncRoomMapState(activeRoomIdRef.current, {
+          selectedPlaceId: placeId,
+        });
+      }
       if (viewMode === 'mobile') {
         setIosTab('place');
         if (iosSheetState === 'peek') setIosSheetState('half');
@@ -397,11 +574,24 @@ export const App: React.FC = () => {
         messages: [...t.messages, userMsg],
       }));
 
+      if (activeRoomIdRef.current) {
+        void pushRoomMessage(activeRoomIdRef.current, userMsg);
+      }
+
       const pastedMatch = detectPastedSocialUrl(trimmed);
       const localPlaces = places.filter(
-        (p) => Math.hypot(p.lat - activeLocation.lat, p.lng - activeLocation.lng) < 0.35
+        (p) => haversineDistanceKm(p, activeLocation) <= 35
       );
-      const scopedPlaces = localPlaces.length > 0 ? localPlaces : places;
+      const scopedPlaces = localPlaces.length > 0 ? localPlaces : [];
+
+      // Collect recently shown place IDs so consecutive queries & Surprise Us rotate picks
+      const recentAssistantIds = activeThread.messages
+        .filter((m) => m.role === 'assistant' && Array.isArray(m.placeIds))
+        .slice(-3)
+        .flatMap((m) => m.placeIds || []);
+      const excludePlaceIds = Array.from(
+        new Set([...recentAssistantIds, ...activeThread.activePlaceIds])
+      ).slice(0, 12);
 
       try {
         const result = await runDiscoveryQuery({
@@ -414,11 +604,34 @@ export const App: React.FC = () => {
           knownPlaces: scopedPlaces,
           availablePlaces: scopedPlaces,
           activeLocation,
+          excludePlaceIds,
           onTraceUpdate: (trace) => setLiveTrace(trace),
         });
 
         if (result.resolvedLocation) {
           setActiveLocation(result.resolvedLocation);
+        }
+
+        if (result.isError) {
+          const errAiMsg: ChatMessage = {
+            id: `msg-err-${Date.now()}`,
+            role: 'assistant',
+            senderName: 'You & Me Concierge',
+            text: result.replyText,
+            timestamp: nowTimeLabel(),
+            discoveryTrace: result.trace,
+            placeIds: [],
+            isError: true,
+          };
+          updateActiveThread((t) => ({
+            ...t,
+            updatedAt: 'Just now',
+            messages: [...t.messages, errAiMsg],
+          }));
+          if (activeRoomIdRef.current) {
+            void pushRoomMessage(activeRoomIdRef.current, errAiMsg);
+          }
+          return;
         }
 
         const knownIds = new Set(places.map((p) => p.id));
@@ -448,6 +661,17 @@ export const App: React.FC = () => {
           midpoint: result.midpoint || t.midpoint,
           messages: [...t.messages, aiMsg],
         }));
+
+        if (activeRoomIdRef.current) {
+          void pushRoomMessage(activeRoomIdRef.current, aiMsg);
+          void syncRoomMapState(activeRoomIdRef.current, {
+            activePlaceIds: resultIds,
+            selectedPlaceId: resultIds[0],
+            places: result.places,
+            midpoint: result.midpoint,
+            activeLocation: result.resolvedLocation || activeLocation,
+          });
+        }
       } catch (err) {
         const errMsg: ChatMessage = {
           id: `msg-err-${Date.now()}`,
@@ -456,13 +680,17 @@ export const App: React.FC = () => {
           text:
             err instanceof Error
               ? err.message
-              : 'Unable to reach your AI provider right now. Try switching to Instant AI in Settings.',
+              : 'Unable to reach your AI provider right now. Open AI Settings to check your key or switch to free Live Map Search.',
           timestamp: nowTimeLabel(),
+          isError: true,
         };
         updateActiveThread((t) => ({
           ...t,
           messages: [...t.messages, errMsg],
         }));
+        if (activeRoomIdRef.current) {
+          void pushRoomMessage(activeRoomIdRef.current, errMsg);
+        }
       } finally {
         setLiveTrace(null);
         setIsBusy(false);
@@ -474,6 +702,7 @@ export const App: React.FC = () => {
       enabledSources,
       settings,
       activeThread.messages,
+      activeThread.activePlaceIds,
       places,
       activeLocation,
     ]
@@ -481,23 +710,41 @@ export const App: React.FC = () => {
 
   const handleNewThread = () => {
     const newId = `thread-${Date.now()}`;
-    const currentMidpoint = activeThread.midpoint || DEFAULT_MIDPOINT;
-    const defaultIds = activeThread.activePlaceIds.slice(0, 3);
+    const localPlaces = places.filter(
+      (p) => haversineDistanceKm(p, activeLocation) <= 35
+    );
+    const localIdSet = new Set(localPlaces.map((p) => p.id));
+    const currentLocalIds = activeThread.activePlaceIds.filter((id) =>
+      localIdSet.has(id)
+    );
+    const seededIds =
+      currentLocalIds.length > 0
+        ? currentLocalIds.slice(0, 4)
+        : localPlaces.slice(0, 4).map((p) => p.id);
+
+    const isMidpointLocal =
+      activeThread.midpoint &&
+      haversineDistanceKm(activeThread.midpoint, activeLocation) <= 20;
+    const threadMidpoint = isMidpointLocal
+      ? activeThread.midpoint!
+      : createMidpointAroundArea(
+          activeLocation.lat,
+          activeLocation.lng,
+          activeLocation.label
+        );
+
     const newThread: DateThread = {
       id: newId,
       title: 'New Date Idea',
       subtitle: `Near ${activeLocation.label}`,
       updatedAt: 'Just now',
-      activePlaceIds:
-        defaultIds.length > 0
-          ? defaultIds
-          : ['matcha-kissa-nori', 'siam-and-nonna', 'menya-tsuki-ramen'],
-      selectedPlaceId: defaultIds[0] || 'siam-and-nonna',
+      activePlaceIds: seededIds,
+      selectedPlaceId: seededIds[0],
       partnerJoined: false,
       partnerName: 'Maya',
       roomCode: `YNM-${Math.floor(100 + Math.random() * 899)}`,
       roomSlug: `table-${Date.now().toString(36).slice(-4)}`,
-      midpoint: currentMidpoint,
+      midpoint: threadMidpoint,
       messages: [
         {
           id: `welcome-${Date.now()}`,
@@ -505,7 +752,7 @@ export const App: React.FC = () => {
           senderName: 'You & Me Concierge',
           text: `Ready for a new plan near ${activeLocation.label}. Share a craving, use Craving Mixer below, tap Surprise Us, or paste a social spot link.`,
           timestamp: nowTimeLabel(),
-          placeIds: defaultIds.slice(0, 2),
+          placeIds: seededIds.slice(0, 2),
         },
       ],
     };
@@ -513,8 +760,61 @@ export const App: React.FC = () => {
     setActiveThreadId(newId);
     setDesktopCardHidden(false);
     setIosDrawerOpen(false);
-    showToast('Started a new Date Idea.');
+    showToast(`Started a new Date Idea near ${activeLocation.label}.`);
+
+    // If no local places were cached yet for this city, fetch real nearby spots cleanly
+    if (seededIds.length === 0) {
+      void fetchNearbyDiningPlaces(
+        activeLocation.lat,
+        activeLocation.lng,
+        activeLocation.label
+      ).then((nearby) => {
+        if (nearby.length === 0) return;
+        const ids = nearby.map((p) => p.id);
+        setCustomPlaces((prev) => {
+          const existing = new Set([
+            ...SEED_PLACES.map((p) => p.id),
+            ...prev.map((p) => p.id),
+          ]);
+          const additions = nearby.filter((p) => !existing.has(p.id));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === newId
+              ? {
+                  ...t,
+                  subtitle: `${activeLocation.label} · ${ids.length} nearby spots`,
+                  activePlaceIds: ids,
+                  selectedPlaceId: ids[0],
+                }
+              : t
+          )
+        );
+      });
+    }
   };
+
+  const handleStartLiveRoom = useCallback(async () => {
+    const threadPlaces = places.filter((p) =>
+      activeThread.activePlaceIds.includes(p.id)
+    );
+    const created = await createSharedRoom(
+      activeThread,
+      threadPlaces.length > 0 ? threadPlaces : places.slice(0, 8),
+      activeLocation,
+      'You'
+    );
+    setActiveRoomId(created.roomId);
+    setSyncMode(created.syncMode);
+    setRoomParticipants(['You']);
+    updateActiveThread((t) => ({
+      ...t,
+      roomSlug: created.roomId,
+      roomCode: created.roomCode,
+    }));
+    joinSharedRoom(created.roomId, 'You', applyRoomSnapshot);
+  }, [activeThread, places, activeLocation, updateActiveThread, applyRoomSnapshot]);
 
   const handleSurpriseUs = () => {
     const prompt =
@@ -575,6 +875,9 @@ export const App: React.FC = () => {
       updatedAt: 'Just now',
       messages: [...t.messages, rsvpMsg],
     }));
+    if (activeRoomIdRef.current) {
+      void pushRoomMessage(activeRoomIdRef.current, rsvpMsg);
+    }
     showToast(
       status === 'accepted'
         ? 'Accepted and added to Our Dates.'
@@ -617,7 +920,7 @@ export const App: React.FC = () => {
               }}
               onNewThread={handleNewThread}
               onFocusPlace={handleSelectPlace}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={() => openSettings('apps')}
             />
 
             {/* Full-Height Center Map + Top-Center Dynamic Island + Calm Place Card */}
@@ -667,6 +970,7 @@ export const App: React.FC = () => {
               messages={activeThread.messages}
               places={places}
               activeProvider={settings.activeProvider}
+              activeAreaLabel={activeLocation.label}
               partnerJoined={Boolean(activeThread.partnerJoined)}
               partnerName={activeThread.partnerName || 'Maya'}
               liveTrace={liveTrace}
@@ -676,6 +980,7 @@ export const App: React.FC = () => {
               onSurpriseUs={handleSurpriseUs}
               onFocusPlace={handleSelectPlace}
               onOpenInviteTable={() => setInviteTableOpen(true)}
+              onOpenAiSettings={() => openSettings('ai')}
             />
           </section>
         ) : (
@@ -809,7 +1114,7 @@ export const App: React.FC = () => {
                         style={{ marginTop: 'auto' }}
                         onClick={() => {
                           setIosDrawerOpen(false);
-                          setSettingsOpen(true);
+                          openSettings('apps');
                         }}
                       >
                         <span className="settings-dock-left">
@@ -892,6 +1197,7 @@ export const App: React.FC = () => {
                         messages={activeThread.messages}
                         places={places}
                         activeProvider={settings.activeProvider}
+                        activeAreaLabel={activeLocation.label}
                         partnerJoined={Boolean(activeThread.partnerJoined)}
                         partnerName={activeThread.partnerName || 'Maya'}
                         liveTrace={liveTrace}
@@ -902,6 +1208,7 @@ export const App: React.FC = () => {
                         onSurpriseUs={handleSurpriseUs}
                         onFocusPlace={handleSelectPlace}
                         onOpenInviteTable={() => setInviteTableOpen(true)}
+                        onOpenAiSettings={() => openSettings('ai')}
                       />
                     )}
                   </div>
@@ -917,7 +1224,9 @@ export const App: React.FC = () => {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          initialTab={settingsTab}
           onUpdateSettings={setSettings}
+          onSyncModeChange={() => setSyncMode(getSyncMode())}
           onToast={showToast}
           onClose={() => setSettingsOpen(false)}
         />
@@ -927,9 +1236,17 @@ export const App: React.FC = () => {
         <InviteTableModal
           thread={activeThread}
           allowGuestAiPrompts={settings.allowGuestAiPrompts}
+          syncMode={syncMode}
+          roomActive={Boolean(activeRoomId)}
+          participants={roomParticipants}
           onToggleAllowGuestAi={(allow) =>
             setSettings((prev) => ({ ...prev, allowGuestAiPrompts: allow }))
           }
+          onStartLiveRoom={() => void handleStartLiveRoom()}
+          onOpenSyncSettings={() => {
+            setInviteTableOpen(false);
+            openSettings('ai');
+          }}
           onSimulatePartnerJoin={handleSimulatePartnerJoin}
           onCopySuccess={showToast}
           onClose={() => setInviteTableOpen(false)}

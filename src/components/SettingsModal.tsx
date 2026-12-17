@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   ExternalLink,
@@ -9,13 +9,30 @@ import {
   Music2,
   Camera,
   Globe,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Radio,
+  Trash2,
 } from 'lucide-react';
 import { SOCIAL_SOURCE_META } from '../data/seedData';
 import {
   PROVIDER_META,
   isProviderConfigured,
   startOpenRouterPkceLogin,
+  testProviderConnection,
 } from '../services/aiService';
+import {
+  getSyncMode,
+  testFirebaseConnection,
+  type SyncMode,
+} from '../services/roomSync';
+import {
+  clearFirebaseConfig,
+  loadFirebaseConfig,
+  saveFirebaseConfig,
+  type FirebaseWebConfig,
+} from '../services/storage';
 import type {
   AiProviderKey,
   AppSettings,
@@ -26,9 +43,17 @@ import type {
 
 interface SettingsModalProps {
   settings: AppSettings;
+  initialTab?: 'apps' | 'ai' | 'style';
   onUpdateSettings: (next: AppSettings) => void;
+  onSyncModeChange?: () => void;
   onToast: (msg: string) => void;
   onClose: () => void;
+}
+
+interface ConnectionTestState {
+  status: 'idle' | 'testing' | 'ok' | 'error';
+  message?: string;
+  latencyMs?: number;
 }
 
 const SOCIAL_KEYS: SocialSourceKey[] = ['maps', 'xhs', 'tiktok', 'instagram', 'facebook'];
@@ -51,11 +76,28 @@ function renderSocialIcon(key: SocialSourceKey) {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
+  initialTab = 'apps',
   onUpdateSettings,
+  onSyncModeChange,
   onToast,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'apps' | 'ai' | 'style'>('apps');
+  const [activeTab, setActiveTab] = useState<'apps' | 'ai' | 'style'>(initialTab);
+  const [providerTests, setProviderTests] = useState<
+    Partial<Record<AiProviderKey, ConnectionTestState>>
+  >({});
+
+  const initialFb = loadFirebaseConfig();
+  const [fbApiKey, setFbApiKey] = useState(initialFb?.apiKey || '');
+  const [fbProjectId, setFbProjectId] = useState(initialFb?.projectId || '');
+  const [fbAppId, setFbAppId] = useState(initialFb?.appId || '');
+  const [fbAuthDomain, setFbAuthDomain] = useState(initialFb?.authDomain || '');
+  const [syncMode, setSyncMode] = useState<SyncMode>(() => getSyncMode());
+  const [fbTestState, setFbTestState] = useState<ConnectionTestState>({ status: 'idle' });
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   const toggleSocial = (key: SocialSourceKey, checked: boolean) => {
     onUpdateSettings({
@@ -68,13 +110,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const setProviderKey = (provider: AiProviderKey, value: string) => {
-    onUpdateSettings({
+    const shouldAutoActivate = value.trim().length > 0 && provider !== 'demo';
+    const nextSettings: AppSettings = {
       ...settings,
+      ...(shouldAutoActivate ? { activeProvider: provider } : {}),
       providerKeys: {
         ...settings.providerKeys,
         [provider]: value,
       },
-    });
+    };
+    onUpdateSettings(nextSettings);
+    setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
   };
 
   const selectProvider = (provider: AiProviderKey) => {
@@ -82,7 +128,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...settings,
       activeProvider: provider,
     });
-    onToast(`Switched AI engine to ${PROVIDER_META[provider].shortLabel}.`);
+    onToast(`Switched discovery engine to ${PROVIDER_META[provider].label}.`);
+  };
+
+  const handleTestProvider = async (provider: AiProviderKey) => {
+    setProviderTests((prev) => ({
+      ...prev,
+      [provider]: { status: 'testing', message: 'Testing connection...' },
+    }));
+    try {
+      const result = await testProviderConnection(provider, settings);
+      setProviderTests((prev) => ({
+        ...prev,
+        [provider]: {
+          status: result.ok ? 'ok' : 'error',
+          message: result.ok
+            ? `Verified (${result.latencyMs}ms)`
+            : result.message,
+          latencyMs: result.latencyMs,
+        },
+      }));
+    } catch (err) {
+      setProviderTests((prev) => ({
+        ...prev,
+        [provider]: {
+          status: 'error',
+          message: err instanceof Error ? err.message : 'Connection test failed.',
+        },
+      }));
+    }
+  };
+
+  const buildDraftFirebaseConfig = (): FirebaseWebConfig | null => {
+    const apiKey = fbApiKey.trim();
+    const projectId = fbProjectId.trim();
+    const appId = fbAppId.trim();
+    if (!apiKey || !projectId || !appId) return null;
+    return {
+      apiKey,
+      projectId,
+      appId,
+      authDomain: fbAuthDomain.trim() || `${projectId}.firebaseapp.com`,
+    };
+  };
+
+  const handleSaveFirebase = () => {
+    const draft = buildDraftFirebaseConfig();
+    if (!draft) {
+      onToast('Enter apiKey, projectId, and appId to enable Firebase Spark sync.');
+      return;
+    }
+    saveFirebaseConfig(draft);
+    setFbAuthDomain(draft.authDomain);
+    setSyncMode(getSyncMode());
+    setFbTestState({ status: 'idle' });
+    onSyncModeChange?.();
+    onToast('Saved Firebase Spark config for 2-phone live sync.');
+  };
+
+  const handleTestFirebase = async () => {
+    const draft = buildDraftFirebaseConfig() || loadFirebaseConfig() || undefined;
+    setFbTestState({ status: 'testing', message: 'Testing Firebase...' });
+    const result = await testFirebaseConnection(draft);
+    setFbTestState({
+      status: result.ok ? 'ok' : 'error',
+      message: result.ok
+        ? `Verified (${result.latencyMs}ms) · ${result.message}`
+        : result.message,
+      latencyMs: result.latencyMs,
+    });
+  };
+
+  const handleClearFirebase = () => {
+    clearFirebaseConfig();
+    setFbApiKey('');
+    setFbProjectId('');
+    setFbAppId('');
+    setFbAuthDomain('');
+    setSyncMode(getSyncMode());
+    setFbTestState({ status: 'idle' });
+    onSyncModeChange?.();
+    onToast('Cleared Firebase config. Using same-browser multi-tab sync.');
   };
 
   const handleOpenRouterConnect = async () => {
@@ -228,6 +354,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   const isActive = settings.activeProvider === key;
                   const configured = isProviderConfigured(key, settings);
                   const currentKey = settings.providerKeys[key] || '';
+                  const testState = providerTests[key];
 
                   return (
                     <div key={key} className={`settings-card${isActive ? ' is-active' : ''}`}>
@@ -235,7 +362,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div>
                           <div style={{ fontWeight: 700, fontSize: 15 }}>{meta.label}</div>
                           <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                            {meta.badge} · {settings.providerModels[key] || meta.defaultModel}
+                            {meta.badge}
+                            {key !== 'demo' ? ` · ${settings.providerModels[key] || meta.defaultModel}` : ''}
                           </div>
                         </div>
                         <button
@@ -276,7 +404,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }}
                           >
                             <label className="field-label" htmlFor={`key-${key}`} style={{ marginBottom: 0 }}>
-                              API Key ({configured ? 'Saved locally' : 'Optional'})
+                              API Key ({configured ? 'Saved locally' : 'Auto-activates on paste'})
                             </label>
                             {meta.docsUrl && (
                               <a
@@ -318,9 +446,181 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           />
                         </div>
                       )}
+
+                      <div className="provider-test-row">
+                        <button
+                          type="button"
+                          className="btn-soft"
+                          style={{ height: 31, padding: '0 11px', fontSize: 13 }}
+                          disabled={testState?.status === 'testing'}
+                          onClick={() => void handleTestProvider(key)}
+                        >
+                          {testState?.status === 'testing' ? (
+                            <Loader2 size={13} strokeWidth={2} className="spin-icon" />
+                          ) : null}
+                          <span>
+                            {testState?.status === 'testing' ? 'Testing...' : 'Test Connection'}
+                          </span>
+                        </button>
+
+                        {testState && testState.status !== 'idle' && testState.status !== 'testing' && (
+                          <span
+                            className={`test-status-pill${testState.status === 'ok' ? ' is-ok' : ' is-err'}`}
+                          >
+                            {testState.status === 'ok' ? (
+                              <CheckCircle2 size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+                            ) : (
+                              <AlertCircle size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+                            )}
+                            <span>{testState.message}</span>
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
+              </div>
+
+              {/* 2-Phone Live Sync (Firebase Spark Free) Card */}
+              <div className={`settings-card${syncMode === 'firebase' ? ' is-active' : ''}`}>
+                <div className="settings-card-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <span
+                      className="collectible-icon"
+                      style={{ width: 34, height: 34, borderRadius: 11 }}
+                    >
+                      <Radio size={16} strokeWidth={1.9} />
+                    </span>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 15 }}>
+                        2-Phone Live Sync (Firebase Spark Free)
+                      </div>
+                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                        {syncMode === 'firebase'
+                          ? 'Firebase Spark Live Sync active'
+                          : 'Same-browser multi-tab sync active'}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`sync-mode-badge${syncMode === 'firebase' ? ' is-firebase' : ''}`}
+                  >
+                    <span className="live-dot" aria-hidden="true" />
+                    <span>
+                      {syncMode === 'firebase'
+                        ? 'Firebase Spark Live Sync active'
+                        : 'Same-browser multi-tab sync active'}
+                    </span>
+                  </span>
+                </div>
+
+                <p style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                  Multi-tab Invite to Table sync works automatically in this browser. Add your own free Firebase Spark Web config to sync live across two separate phones at $0/month.
+                </p>
+
+                <div className="settings-grid-2">
+                  <div>
+                    <label className="field-label" htmlFor="fb-api-key">
+                      Firebase API Key
+                    </label>
+                    <input
+                      id="fb-api-key"
+                      className="cute-input"
+                      type="password"
+                      value={fbApiKey}
+                      onChange={(e) => setFbApiKey(e.target.value)}
+                      placeholder="AIzaSy..."
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="fb-project-id">
+                      Project ID
+                    </label>
+                    <input
+                      id="fb-project-id"
+                      className="cute-input"
+                      type="text"
+                      value={fbProjectId}
+                      onChange={(e) => setFbProjectId(e.target.value)}
+                      placeholder="you-and-me-tables"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="fb-app-id">
+                      App ID
+                    </label>
+                    <input
+                      id="fb-app-id"
+                      className="cute-input"
+                      type="text"
+                      value={fbAppId}
+                      onChange={(e) => setFbAppId(e.target.value)}
+                      placeholder="1:1234567890:web:abc123"
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor="fb-auth-domain">
+                      Auth Domain
+                    </label>
+                    <input
+                      id="fb-auth-domain"
+                      className="cute-input"
+                      type="text"
+                      value={fbAuthDomain}
+                      onChange={(e) => setFbAuthDomain(e.target.value)}
+                      placeholder={
+                        fbProjectId.trim()
+                          ? `${fbProjectId.trim()}.firebaseapp.com`
+                          : 'your-project.firebaseapp.com'
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="provider-test-row" style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ height: 32, padding: '0 13px', fontSize: 13 }}
+                    onClick={handleSaveFirebase}
+                  >
+                    Save
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-soft"
+                    style={{ height: 32, padding: '0 12px', fontSize: 13 }}
+                    disabled={fbTestState.status === 'testing'}
+                    onClick={() => void handleTestFirebase()}
+                  >
+                    {fbTestState.status === 'testing' ? (
+                      <Loader2 size={13} strokeWidth={2} className="spin-icon" />
+                    ) : null}
+                    <span>{fbTestState.status === 'testing' ? 'Testing...' : 'Test'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-soft"
+                    style={{ height: 32, padding: '0 11px', fontSize: 13 }}
+                    onClick={handleClearFirebase}
+                  >
+                    <Trash2 size={13} strokeWidth={1.9} />
+                    <span>Clear</span>
+                  </button>
+
+                  {fbTestState.status !== 'idle' && fbTestState.status !== 'testing' && (
+                    <span
+                      className={`test-status-pill${fbTestState.status === 'ok' ? ' is-ok' : ' is-err'}`}
+                    >
+                      {fbTestState.status === 'ok' ? (
+                        <CheckCircle2 size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+                      ) : (
+                        <AlertCircle size={13} strokeWidth={2.2} style={{ flexShrink: 0 }} />
+                      )}
+                      <span>{fbTestState.message}</span>
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -1,12 +1,18 @@
 import React from 'react';
-import { X, Copy, Users } from 'lucide-react';
+import { X, Copy, Users, Radio, SlidersHorizontal } from 'lucide-react';
+import type { SyncMode } from '../services/roomSync';
 import type { DateThread } from '../types';
 import { buildTableShareUrl } from '../utils/inviteUrl';
 
 interface InviteTableModalProps {
   thread: DateThread;
   allowGuestAiPrompts: boolean;
+  syncMode: SyncMode;
+  roomActive: boolean;
+  participants: string[];
   onToggleAllowGuestAi: (allow: boolean) => void;
+  onStartLiveRoom: () => void;
+  onOpenSyncSettings: () => void;
   onSimulatePartnerJoin: () => void;
   onCopySuccess: (message: string) => void;
   onClose: () => void;
@@ -15,14 +21,19 @@ interface InviteTableModalProps {
 export const InviteTableModal: React.FC<InviteTableModalProps> = ({
   thread,
   allowGuestAiPrompts,
+  syncMode,
+  roomActive,
+  participants,
   onToggleAllowGuestAi,
+  onStartLiveRoom,
+  onOpenSyncSettings,
   onSimulatePartnerJoin,
   onCopySuccess,
   onClose,
 }) => {
   const roomCode = thread.roomCode || 'YNM-482';
   const shareUrl = buildTableShareUrl({
-    slug: thread.roomSlug || 'nakameguro-8k2m',
+    slug: thread.roomSlug || 'table-live',
     roomCode,
     hostName: 'You',
     threadTitle: thread.title,
@@ -31,6 +42,9 @@ export const InviteTableModal: React.FC<InviteTableModalProps> = ({
   });
 
   const copyText = (text: string, label: string) => {
+    if (!roomActive) {
+      onStartLiveRoom();
+    }
     if (navigator.clipboard?.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
     }
@@ -68,6 +82,43 @@ export const InviteTableModal: React.FC<InviteTableModalProps> = ({
         </div>
 
         <div className="modal-body" style={{ gap: 14 }}>
+          <div
+            className="settings-card"
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+              <Radio size={16} strokeWidth={2} style={{ color: 'var(--secondary)', flexShrink: 0 }} />
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: 14.5 }}>
+                  {syncMode === 'firebase'
+                    ? 'Firebase Spark Live Sync active'
+                    : 'Same-browser multi-tab sync active'}
+                </div>
+                <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                  {roomActive
+                    ? `Live table active · ${Math.max(participants.length, 1)} at table`
+                    : 'Copy the link below to open in a second tab or phone'}
+                </div>
+              </div>
+            </div>
+            {syncMode !== 'firebase' && (
+              <button
+                type="button"
+                className="btn-soft"
+                style={{ height: 32, padding: '0 10px', fontSize: 12.5, flexShrink: 0 }}
+                onClick={onOpenSyncSettings}
+              >
+                <SlidersHorizontal size={13} strokeWidth={1.9} />
+                <span>2-Phone Sync</span>
+              </button>
+            )}
+          </div>
+
           <div>
             <span className="field-label">Private Table Link</span>
             <div

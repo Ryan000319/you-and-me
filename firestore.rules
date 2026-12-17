@@ -1,0 +1,343 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures for the
+// You & Me $0 Firebase Spark Free real-time 2-person co-planning rooms:
+//
+// Collection: tables
+// Document ID: {roomId} (unguessable room identifier shared via invite link)
+// Fields:
+//   - roomCode: string (required, 1..16 chars, immutable) - short room display code
+//   - threadTitle: string (required, 1..120 chars, host-mutable) - planning thread title
+//   - hostUid: string (required, 1..128 chars, == request.auth.uid on create, immutable) - creator UID
+//   - partnerName: string (optional/nullable, 0..40 chars) - partner display name
+//   - allowGuestAiPrompts: bool (required, host-mutable only) - whether guest can trigger AI prompts
+//   - activeLocation: map (optional/nullable) - { label, city, lat, lng, country?, source? }
+//   - activePlaceIds: list<string> (required, max 20 items, each 1..80 chars) - active venue IDs
+//   - selectedPlaceId: string (optional/nullable, 0..80 chars) - currently focused venue ID
+//   - midpoint: map (optional/nullable) - { lat, lng, label, walkMins, personA, personB }
+//   - createdAt: timestamp (required, recent/server time on create, immutable) - room creation time
+//   - expiresAt: timestamp (required, > request.time and <= request.time + 30d, host-mutable only) - TTL
+//
+// Subcollection: tables/{roomId}/messages
+// Document ID: {msgId}
+// Fields:
+//   - id: string (required, 1..80 chars) - client/message identifier
+//   - role: string (required, enum: 'you' | 'partner' | 'assistant' | 'rsvp') - message role
+//   - senderUid: string (required, 1..128 chars, == request.auth.uid on create) - author UID
+//   - senderName: string (required, 1..40 chars) - sender display name
+//   - text: string (required, 1..2000 chars) - message body
+//   - timestamp: string (required, 1..24 chars) - formatted UI timestamp label
+//   - createdAt: timestamp (required, recent/server time on create) - ordering timestamp
+//   - placeIds: list<string> (optional/nullable, max 10 items, each 1..80 chars) - linked venues
+//   - rsvpMeta: map (optional/nullable) - { venueName, dateLabel, status, guestName?, note? }
+//
+// Access Model:
+//   - Firebase Anonymous Auth (or signed-in Auth) is required for all operations.
+//   - Listing `tables` is explicitly denied (`allow list: if false;`) to prevent
+//     enumeration or scraping of other couples' planning rooms.
+//   - Messages are append-only (update and delete are denied).
+//   - Expired rooms cannot be read, updated, or have messages read/created.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated (including Firebase Anonymous Auth)
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource (for user-owned documents)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID hasn't been tampered with on create
+    function uidUnchanged(field) {
+      return request.resource.data[field] == request.auth.uid;
+    }
+
+    // Ensure specified fields were not added, removed, or modified on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only allowed fields
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validate string length bounds
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate optional/nullable string field bounds
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             isValidString(data[field], minLen, maxLen);
+    }
+
+    // Validate geographic coordinates
+    function isValidLatLng(lat, lng) {
+      return lat is number && lat >= -90 && lat <= 90 &&
+             lng is number && lng >= -180 && lng <= 180;
+    }
+
+    // Validate that a creation timestamp is recent (tolerates minor client clock skew and serverTimestamp)
+    function isRecentTimestamp(time) {
+      return time is timestamp &&
+             time > request.time - duration.value(5, 'm') &&
+             time <= request.time + duration.value(1, 'm');
+    }
+
+    // Validate a list of place IDs up to 10 items (deep element inspection)
+    function isValidIdList10(items) {
+      return items is list &&
+             items.size() <= 10 &&
+             (items.size() < 1 || isValidString(items[0], 1, 80)) &&
+             (items.size() < 2 || isValidString(items[1], 1, 80)) &&
+             (items.size() < 3 || isValidString(items[2], 1, 80)) &&
+             (items.size() < 4 || isValidString(items[3], 1, 80)) &&
+             (items.size() < 5 || isValidString(items[4], 1, 80)) &&
+             (items.size() < 6 || isValidString(items[5], 1, 80)) &&
+             (items.size() < 7 || isValidString(items[6], 1, 80)) &&
+             (items.size() < 8 || isValidString(items[7], 1, 80)) &&
+             (items.size() < 9 || isValidString(items[8], 1, 80)) &&
+             (items.size() < 10 || isValidString(items[9], 1, 80));
+    }
+
+    // Validate a list of place IDs up to 20 items (deep element inspection)
+    function isValidIdList20(items) {
+      return items is list &&
+             items.size() <= 20 &&
+             (items.size() < 1 || isValidString(items[0], 1, 80)) &&
+             (items.size() < 2 || isValidString(items[1], 1, 80)) &&
+             (items.size() < 3 || isValidString(items[2], 1, 80)) &&
+             (items.size() < 4 || isValidString(items[3], 1, 80)) &&
+             (items.size() < 5 || isValidString(items[4], 1, 80)) &&
+             (items.size() < 6 || isValidString(items[5], 1, 80)) &&
+             (items.size() < 7 || isValidString(items[6], 1, 80)) &&
+             (items.size() < 8 || isValidString(items[7], 1, 80)) &&
+             (items.size() < 9 || isValidString(items[8], 1, 80)) &&
+             (items.size() < 10 || isValidString(items[9], 1, 80)) &&
+             (items.size() < 11 || isValidString(items[10], 1, 80)) &&
+             (items.size() < 12 || isValidString(items[11], 1, 80)) &&
+             (items.size() < 13 || isValidString(items[12], 1, 80)) &&
+             (items.size() < 14 || isValidString(items[13], 1, 80)) &&
+             (items.size() < 15 || isValidString(items[14], 1, 80)) &&
+             (items.size() < 16 || isValidString(items[15], 1, 80)) &&
+             (items.size() < 17 || isValidString(items[16], 1, 80)) &&
+             (items.size() < 18 || isValidString(items[17], 1, 80)) &&
+             (items.size() < 19 || isValidString(items[18], 1, 80)) &&
+             (items.size() < 20 || isValidString(items[19], 1, 80));
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidLocation(loc) {
+      return loc is map &&
+             hasRequiredFields(loc, ['label', 'city', 'lat', 'lng']) &&
+             hasOnlyAllowedFields(loc, ['label', 'city', 'lat', 'lng', 'country', 'source']) &&
+             isValidString(loc.label, 1, 120) &&
+             isValidString(loc.city, 0, 80) &&
+             isValidLatLng(loc.lat, loc.lng) &&
+             isValidOptionalString(loc, 'country', 0, 80) &&
+             isValidOptionalString(loc, 'source', 0, 24);
+    }
+
+    function isValidMidpointEndpoint(point) {
+      return point is map &&
+             hasRequiredFields(point, ['label', 'lat', 'lng']) &&
+             hasOnlyAllowedFields(point, ['label', 'lat', 'lng']) &&
+             isValidString(point.label, 1, 120) &&
+             isValidLatLng(point.lat, point.lng);
+    }
+
+    function isValidMidpoint(mid) {
+      return mid is map &&
+             hasRequiredFields(mid, ['lat', 'lng', 'label', 'walkMins', 'personA', 'personB']) &&
+             hasOnlyAllowedFields(mid, ['lat', 'lng', 'label', 'walkMins', 'personA', 'personB']) &&
+             isValidLatLng(mid.lat, mid.lng) &&
+             isValidString(mid.label, 1, 120) &&
+             mid.walkMins is number && mid.walkMins >= 0 && mid.walkMins <= 1440 &&
+             isValidMidpointEndpoint(mid.personA) &&
+             isValidMidpointEndpoint(mid.personB);
+    }
+
+    function isValidTableRoom(data) {
+      return hasRequiredFields(data, [
+               'roomCode',
+               'threadTitle',
+               'hostUid',
+               'allowGuestAiPrompts',
+               'activePlaceIds',
+               'createdAt',
+               'expiresAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'roomCode',
+               'threadTitle',
+               'hostUid',
+               'partnerName',
+               'allowGuestAiPrompts',
+               'activeLocation',
+               'activePlaceIds',
+               'selectedPlaceId',
+               'midpoint',
+               'createdAt',
+               'expiresAt'
+             ]) &&
+             isValidString(data.roomCode, 1, 16) &&
+             isValidString(data.threadTitle, 1, 120) &&
+             isValidString(data.hostUid, 1, 128) &&
+             isValidOptionalString(data, 'partnerName', 0, 40) &&
+             data.allowGuestAiPrompts is bool &&
+             (!('activeLocation' in data) || data.activeLocation == null || isValidLocation(data.activeLocation)) &&
+             isValidIdList20(data.activePlaceIds) &&
+             isValidOptionalString(data, 'selectedPlaceId', 0, 80) &&
+             (!('midpoint' in data) || data.midpoint == null || isValidMidpoint(data.midpoint)) &&
+             data.createdAt is timestamp &&
+             data.expiresAt is timestamp &&
+             data.expiresAt > request.time &&
+             data.expiresAt <= request.time + duration.value(30, 'd');
+    }
+
+    function isValidRsvpMeta(meta) {
+      return meta is map &&
+             hasRequiredFields(meta, ['venueName', 'dateLabel', 'status']) &&
+             hasOnlyAllowedFields(meta, ['venueName', 'dateLabel', 'status', 'guestName', 'note']) &&
+             isValidString(meta.venueName, 1, 120) &&
+             isValidString(meta.dateLabel, 1, 80) &&
+             meta.status in ['accepted', 'reschedule'] &&
+             isValidOptionalString(meta, 'guestName', 0, 40) &&
+             isValidOptionalString(meta, 'note', 0, 500);
+    }
+
+    function isValidMessage(data) {
+      return hasRequiredFields(data, [
+               'id',
+               'role',
+               'senderUid',
+               'senderName',
+               'text',
+               'timestamp',
+               'createdAt'
+             ]) &&
+             hasOnlyAllowedFields(data, [
+               'id',
+               'role',
+               'senderUid',
+               'senderName',
+               'text',
+               'timestamp',
+               'createdAt',
+               'placeIds',
+               'rsvpMeta'
+             ]) &&
+             isValidString(data.id, 1, 80) &&
+             data.role in ['you', 'partner', 'assistant', 'rsvp'] &&
+             isValidString(data.senderUid, 1, 128) &&
+             isValidString(data.senderName, 1, 40) &&
+             isValidString(data.text, 1, 2000) &&
+             isValidString(data.timestamp, 1, 24) &&
+             data.createdAt is timestamp &&
+             (!('placeIds' in data) || data.placeIds == null || isValidIdList10(data.placeIds)) &&
+             (!('rsvpMeta' in data) || data.rsvpMeta == null || isValidRsvpMeta(data.rsvpMeta));
+    }
+
+    // Check that an existing room document is present and unexpired
+    function isRoomUnexpired(roomData) {
+      return roomData != null &&
+             roomData.expiresAt is timestamp &&
+             roomData.expiresAt > request.time;
+    }
+
+    // Check that parent room exists and is unexpired (single cached get())
+    function parentRoomActive(roomId) {
+      let room = get(/databases/$(database)/documents/tables/$(roomId));
+      return room != null && isRoomUnexpired(room.data);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /tables/{roomId} {
+      // Allow direct get by roomId when authenticated and room is not expired
+      allow get: if isAuthenticated() &&
+                    resource != null &&
+                    isRoomUnexpired(resource.data);
+
+      // Deny listing/querying rooms so couples' rooms cannot be enumerated or scraped
+      allow list: if false;
+
+      // Room creator must authenticate, bind hostUid to self, and set valid <=30d TTL
+      allow create: if isAuthenticated() &&
+                       isValidString(roomId, 1, 128) &&
+                       uidUnchanged('hostUid') &&
+                       isRecentTimestamp(request.resource.data.createdAt) &&
+                       isValidTableRoom(request.resource.data);
+
+      // Host can update mutable room settings & state; participants can update collaborative planning state
+      allow update: if isAuthenticated() &&
+                       resource != null &&
+                       isRoomUnexpired(resource.data) &&
+                       isValidTableRoom(request.resource.data) &&
+                       areImmutableFieldsUnchanged(['hostUid', 'createdAt', 'roomCode']) &&
+                       (
+                         isOwner(resource.data.hostUid) ||
+                         (
+                           areImmutableFieldsUnchanged(['threadTitle', 'allowGuestAiPrompts', 'expiresAt']) &&
+                           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                             'partnerName',
+                             'activePlaceIds',
+                             'selectedPlaceId',
+                             'midpoint',
+                             'activeLocation'
+                           ])
+                         )
+                       );
+
+      // Only the room host may delete the room
+      allow delete: if resource != null && isOwner(resource.data.hostUid);
+
+      // Real-time append-only chat & RSVP log inside an active room
+      match /messages/{msgId} {
+        allow get, list: if isAuthenticated() && parentRoomActive(roomId);
+
+        allow create: if isAuthenticated() &&
+                         isValidString(msgId, 1, 128) &&
+                         parentRoomActive(roomId) &&
+                         uidUnchanged('senderUid') &&
+                         isRecentTimestamp(request.resource.data.createdAt) &&
+                         isValidMessage(request.resource.data);
+
+        // Immutable chat log
+        allow update, delete: if false;
+      }
+    }
+
+    // Default deny catch-all for any other collections or subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -31,7 +31,8 @@ export interface DetectedUserLocation {
   country: string;
   lat: number;
   lng: number;
-  source: 'gps' | 'fallback';
+  source: 'gps' | 'edge-ip' | 'fallback';
+  errorReason?: 'denied' | 'timeout' | 'unavailable';
 }
 
 const EARTH_RADIUS_KM = 6371;
@@ -151,12 +152,21 @@ const FALLBACK_LOCATIONS: Array<{
       'klcc',
       'petaling street',
       'damansara',
+      'mont kiara',
     ],
     label: 'Bukit Bintang, Kuala Lumpur',
     city: 'Kuala Lumpur',
     country: 'Malaysia',
     lat: 3.1466,
     lng: 101.7115,
+  },
+  {
+    aliases: ['penang', 'george town', 'georgetown'],
+    label: 'George Town, Penang',
+    city: 'Penang',
+    country: 'Malaysia',
+    lat: 5.4141,
+    lng: 100.3288,
   },
   {
     aliases: ['seoul', 'seongsu', 'hongdae', 'hannam', 'itaewon', 'gangnam'],
@@ -227,7 +237,7 @@ const FALLBACK_LOCATIONS: Array<{
     label: 'Fitzroy, Melbourne',
     city: 'Melbourne',
     country: 'Australia',
-    lat: 37.7984 * -1,
+    lat: -37.7984,
     lng: 144.9786,
   },
 ];
@@ -243,13 +253,17 @@ const FOOD_IMAGES: Record<PlaceCategory, string> = {
   brunch: '/images/foods/bistro.jpg',
 };
 
-const ALL_SOCIAL_SOURCES: SocialSourceKey[] = [
-  'maps',
-  'xhs',
-  'tiktok',
-  'instagram',
-  'facebook',
+const CATEGORY_CYCLE: PlaceCategory[] = [
+  'matcha',
+  'ramen',
+  'pasta',
+  'rooftop',
+  'brunch',
+  'fusion',
 ];
+
+const PLACES_CACHE = new Map<string, { ts: number; places: Place[] }>();
+const PLACES_CACHE_TTL_MS = 5 * 60 * 1000;
 
 function toRadians(deg: number): number {
   return (deg * Math.PI) / 180;
@@ -413,8 +427,12 @@ function findNearestFallbackByCoords(
 interface PhotonFeature {
   geometry?: { coordinates?: [number, number] };
   properties?: {
+    osm_id?: number;
+    osm_key?: string;
+    osm_value?: string;
     name?: string;
     street?: string;
+    housenumber?: string;
     district?: string;
     suburb?: string;
     city?: string;
@@ -690,15 +708,69 @@ export async function reverseGeocode(
 }
 
 /**
+ * Detects approximate user city at $0 via Cloudflare Pages Edge (`/api/my-location`)
+ * with zero browser permission prompts. Safely returns null on `vite preview` / local dev.
+ */
+export async function detectEdgeLocation(
+  timeoutMs = 2500,
+): Promise<DetectedUserLocation | null> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return null;
+  }
+
+  try {
+    const res = await fetchWithTimeout('/api/my-location', timeoutMs, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('Content-Type') || '';
+    if (!contentType.includes('application/json')) return null;
+
+    const data = (await res.json()) as {
+      ok?: boolean;
+      label?: string;
+      city?: string;
+      country?: string;
+      lat?: number;
+      lng?: number;
+    };
+
+    if (
+      !data ||
+      data.ok !== true ||
+      typeof data.lat !== 'number' ||
+      typeof data.lng !== 'number' ||
+      !Number.isFinite(data.lat) ||
+      !Number.isFinite(data.lng)
+    ) {
+      return null;
+    }
+
+    const label = stripEmojis(data.label || data.city || 'Your Area');
+    const city = stripEmojis(data.city || label);
+    const country = stripEmojis(data.country || '');
+
+    return {
+      label,
+      city,
+      country,
+      lat: Number(data.lat.toFixed(6)),
+      lng: Number(data.lng.toFixed(6)),
+      source: 'edge-ip',
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Non-intrusively inspects current browser geolocation permission state if supported.
  */
 export async function checkGeolocationPermission(): Promise<
   'granted' | 'prompt' | 'denied' | 'unsupported'
 > {
-  if (
-    typeof navigator === 'undefined' ||
-    !('geolocation' in navigator)
-  ) {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
     return 'unsupported';
   }
   if (!navigator.permissions?.query) {
@@ -713,12 +785,17 @@ export async function checkGeolocationPermission(): Promise<
 }
 
 /**
- * Wraps `navigator.geolocation.getCurrentPosition` (5s timeout) + `reverseGeocode`,
- * falling back gracefully to Nakameguro if geolocation is denied or unavailable.
+ * Wraps `navigator.geolocation.getCurrentPosition` (15s timeout so user can tap Allow)
+ * + `reverseGeocode`. If GPS fails or is denied, tries Cloudflare Edge `/api/my-location`
+ * BEFORE falling back gracefully to Nakameguro, returning `errorReason` for clear UI feedback.
  */
 export async function detectUserLocation(): Promise<DetectedUserLocation> {
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
-    return { ...DEFAULT_FALLBACK_LOCATION };
+    const edge = await detectEdgeLocation();
+    if (edge) {
+      return { ...edge, errorReason: 'unavailable' };
+    }
+    return { ...DEFAULT_FALLBACK_LOCATION, errorReason: 'unavailable' };
   }
 
   try {
@@ -726,7 +803,7 @@ export async function detectUserLocation(): Promise<DetectedUserLocation> {
       (resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
           enableHighAccuracy: false,
-          timeout: 5000,
+          timeout: 15000,
           maximumAge: 180000,
         });
       },
@@ -744,8 +821,20 @@ export async function detectUserLocation(): Promise<DetectedUserLocation> {
       lng,
       source: 'gps',
     };
-  } catch {
-    return { ...DEFAULT_FALLBACK_LOCATION };
+  } catch (err) {
+    const geoErr = err as { code?: number } | null;
+    const errorReason: 'denied' | 'timeout' | 'unavailable' =
+      geoErr?.code === 1
+        ? 'denied'
+        : geoErr?.code === 3
+          ? 'timeout'
+          : 'unavailable';
+
+    const edge = await detectEdgeLocation();
+    if (edge) {
+      return { ...edge, errorReason };
+    }
+    return { ...DEFAULT_FALLBACK_LOCATION, errorReason };
   }
 }
 
@@ -792,7 +881,7 @@ export async function resolveMidpointFromNames(
 }
 
 // ---------------------------------------------------------------------------
-// Free OpenStreetMap Overpass API Nearby Dining Discovery + Localized Fallback
+// Craving-Aware Live Venue Search (`/api/places` -> Photon + Overpass Mirrors -> Fallback)
 // ---------------------------------------------------------------------------
 
 interface OverpassElement {
@@ -804,18 +893,9 @@ interface OverpassElement {
   tags?: Record<string, string | undefined>;
 }
 
-const CATEGORY_CYCLE: PlaceCategory[] = [
-  'matcha',
-  'ramen',
-  'pasta',
-  'rooftop',
-  'brunch',
-  'fusion',
-];
-
 function hashString(input: string): number {
   let hash = 2166136261;
-  for (let i = 0; i < input.length; i++) {
+  for (let i = 0; i < input.length; i += 1) {
     hash ^= input.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
@@ -829,39 +909,50 @@ function inferPlaceCategory(
   fallbackIndex: number,
 ): PlaceCategory {
   const combined = `${name} ${cuisine} ${amenity}`.toLowerCase();
-  if (/matcha|tea|kissaten|cha\b|hojicha/.test(combined)) return 'matcha';
-  if (/ramen|noodle|udon|soba|gyoza|izakaya/.test(combined)) return 'ramen';
+  if (/matcha|tea|kissaten|cha\b|hojicha|boba|bubble/.test(combined)) return 'matcha';
+  if (/ramen|noodle|udon|soba|gyoza|izakaya|pho|laksa|dim sum/.test(combined)) return 'ramen';
   if (/italian|pasta|pizza|trattoria|osteria/.test(combined)) return 'pasta';
-  if (/thai|asian|fusion|vietnamese|korean|spicy|curry/.test(combined)) return 'fusion';
+  if (/thai|asian|fusion|vietnamese|korean|spicy|curry|malay|nasi|indian|mexican|taco|sushi|seafood/.test(combined)) {
+    return 'fusion';
+  }
   if (/bakery|patisserie|dessert|cake|ice_cream|sweet|parfait|gelato/.test(combined)) {
     return 'dessert';
   }
-  if (/bar|rooftop|terrace|wine|lounge|bistro/.test(combined)) return 'rooftop';
-  if (/cafe|coffee|brunch|breakfast|pancake/.test(combined)) {
+  if (/bar|pub|rooftop|terrace|wine|lounge|bistro|steak|grill|cocktail/.test(combined)) {
+    return 'rooftop';
+  }
+  if (/cafe|coffee|brunch|breakfast|pancake|burger|sandwich/.test(combined)) {
     return fallbackIndex % 2 === 0 ? 'matcha' : 'brunch';
   }
   return CATEGORY_CYCLE[fallbackIndex % CATEGORY_CYCLE.length];
 }
 
-function defaultSpecialtiesForCategory(category: PlaceCategory): string[] {
+function defaultSpecialtiesForCategory(
+  category: PlaceCategory,
+  cravingHint = '',
+): string[] {
+  const lead =
+    cravingHint && cravingHint.length >= 3
+      ? `${cravingHint.charAt(0).toUpperCase()}${cravingHint.slice(1)} House Signature`
+      : '';
   switch (category) {
     case 'matcha':
-      return ['Ceremonial Matcha Latte', 'Hojicha Cream Roll', 'Seasonal Fruit Tart'];
+      return [lead || 'Ceremonial Matcha Latte', 'Single-Origin Pour-Over', 'Seasonal Fruit Tart'];
     case 'dessert':
-      return ['Artisan Layered Parfait', 'Pistachio Choux', 'Warm Earl Grey Pot'];
+      return [lead || 'Artisan Layered Parfait', 'Pistachio Choux', 'Warm Earl Grey Pot'];
     case 'ramen':
-      return ['Slow-Simmered Signature Broth', 'Handmade Springy Noodles', 'Crispy Pan Gyoza'];
+      return [lead || 'Slow-Simmered Signature Broth', 'Handmade Springy Noodles', 'Crispy Pan Gyoza'];
     case 'pasta':
-      return ['Handmade Ribbon Pasta', 'Truffle Burrata Starter', 'House Tiramisu'];
+      return [lead || 'Handmade Ribbon Pasta', 'Truffle Burrata Starter', 'House Tiramisu'];
     case 'fusion':
-      return ['Chili-Basil Sharing Noodles', 'Creamy Burrata Small Plate', 'Citrus Botanical Spritz'];
+      return [lead || 'Chef Sharing Plates', 'Aromatic Herb Main', 'Citrus Botanical Spritz'];
     case 'rooftop':
-      return ['Charred Seasonal Small Plates', 'Warm Brioche & Herb Butter', 'Twilight Botanical Spritz'];
+      return [lead || 'Charred Seasonal Small Plates', 'Warm Brioche & Herb Butter', 'Twilight Botanical Spritz'];
     case 'brunch':
-      return ['Fluffy Ricotta Pancakes', 'Brioche Soft-Scrambled Eggs', 'Honey Oat Cortado'];
+      return [lead || 'Fluffy Ricotta Pancakes', 'Brioche Soft-Scrambled Eggs', 'Honey Oat Cortado'];
     case 'bistro':
     default:
-      return ['Chef Tasting Plate for Two', 'Herb Roasted Signatures', 'Warm Tartine'];
+      return [lead || 'Chef Tasting Plate for Two', 'Herb Roasted Signatures', 'Warm Tartine'];
   }
 }
 
@@ -892,19 +983,19 @@ function defaultQuoteForCategory(
   switch (category) {
     case 'matcha':
     case 'dessert':
-      return `Unhurried ${neighborhood} tea and pastry corner loved for whisked pours and quiet two-person seating.`;
+      return `Unhurried ${neighborhood} coffee and pastry corner loved for craft pours and quiet two-person seating.`;
     case 'ramen':
-      return `Aromatic, deeply comforting bowls at ${name} with warm wood accents and easy conversation.`;
+      return `Aromatic, deeply comforting bowls at ${name} with warm accents and easy conversation.`;
     case 'pasta':
       return `Freshly rolled pasta ribbons and warm candlelight tucked right inside ${neighborhood}.`;
     case 'fusion':
-      return `Playful sweet-and-savory sharing plates built for couples splitting two cravings in ${neighborhood}.`;
+      return `Flavor-forward sharing plates at ${name} built for couples splitting cravings in ${neighborhood}.`;
     case 'rooftop':
     case 'bistro':
       return `Intimate evening lighting, thoughtful small plates, and lingering date-night charm in ${neighborhood}.`;
     case 'brunch':
     default:
-      return `Airy morning light, artisan coffee, and comforting brunch plates near the heart of ${neighborhood}.`;
+      return `Airy morning light, artisan coffee, and comforting plates near the heart of ${neighborhood}.`;
   }
 }
 
@@ -926,7 +1017,7 @@ function buildSocialProofsForSpot(
     maps: {
       label: `${rating} stars · ${reviewCount} reviews`,
       snippet: `Verified local favorite in ${neighborhood} praised for ${specialty.toLowerCase()} and welcoming two-tops.`,
-      url: `https://maps.google.com/?q=${lat},${lng}`,
+      url: `https://maps.google.com/?q=${encodeURIComponent(name)}+${lat},${lng}`,
     },
     xhs: {
       label: `${(xhsSaves / 1000).toFixed(1)}k saves on XHS`,
@@ -971,8 +1062,8 @@ function synthesizeLocalizedFallbackPlaces(
   lat: number,
   lng: number,
   areaLabel: string,
+  cravingQuery?: string,
 ): Place[] {
-  // If we are right around Nakameguro / Daikanyama / Ebisu, return authentic seed spots
   const distToSeedCenter = haversineDistanceKm(
     { lat, lng },
     { lat: DEFAULT_MIDPOINT.lat, lng: DEFAULT_MIDPOINT.lng },
@@ -992,11 +1083,18 @@ function synthesizeLocalizedFallbackPlaces(
     .filter(Boolean);
   const neighborhood = parts[0] || 'Central District';
   const city = parts[1] || parts[0] || 'City';
-  const slugBase = neighborhood
+  const cravingClean = stripEmojis(cravingQuery || '').trim();
+  const slugBase =
+    neighborhood
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 20) || 'local';
+  const cravingSlug = cravingClean
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
-    .slice(0, 20) || 'local';
+    .slice(0, 14);
 
   const templates: Array<{
     suffix: string;
@@ -1010,8 +1108,8 @@ function synthesizeLocalizedFallbackPlaces(
     consensusCount: number;
   }> = [
     {
-      suffix: 'matcha-salon',
-      name: `Atelier Matcha ${neighborhood}`,
+      suffix: 'cafe-roastery',
+      name: `${neighborhood} Coffee & Matcha House`,
       category: 'matcha',
       dLat: 0.0022,
       dLng: -0.0026,
@@ -1021,8 +1119,8 @@ function synthesizeLocalizedFallbackPlaces(
       consensusCount: 5,
     },
     {
-      suffix: 'noodle-bar',
-      name: `${neighborhood} Broth & Noodle Room`,
+      suffix: 'noodle-kitchen',
+      name: `${neighborhood} Broth & Noodle Kitchen`,
       category: 'ramen',
       dLat: -0.0021,
       dLng: 0.0029,
@@ -1032,9 +1130,9 @@ function synthesizeLocalizedFallbackPlaces(
       consensusCount: 4,
     },
     {
-      suffix: 'pasta-table',
-      name: `Osteria Luce ${neighborhood}`,
-      category: 'fusion',
+      suffix: 'bistro-table',
+      name: `Osteria & Grill ${neighborhood}`,
+      category: 'pasta',
       dLat: 0.0031,
       dLng: 0.0024,
       rating: 4.8,
@@ -1043,7 +1141,7 @@ function synthesizeLocalizedFallbackPlaces(
       consensusCount: 5,
     },
     {
-      suffix: 'garden-terrace',
+      suffix: 'terrace-bar',
       name: `Lantern Terrace ${neighborhood}`,
       category: 'rooftop',
       dLat: -0.0028,
@@ -1053,6 +1151,28 @@ function synthesizeLocalizedFallbackPlaces(
       matchScore: 94,
       consensusCount: 4,
     },
+    {
+      suffix: 'spice-house',
+      name: `${neighborhood} Spice & Burger Social`,
+      category: 'fusion',
+      dLat: 0.0014,
+      dLng: 0.0036,
+      rating: 4.7,
+      priceLevel: '$$',
+      matchScore: 93,
+      consensusCount: 4,
+    },
+    {
+      suffix: 'sunroom-brunch',
+      name: `Maison Sunroom ${neighborhood}`,
+      category: 'brunch',
+      dLat: -0.0034,
+      dLng: 0.0012,
+      rating: 4.8,
+      priceLevel: '$$',
+      matchScore: 92,
+      consensusCount: 4,
+    },
   ];
 
   return templates.map((tpl, idx) => {
@@ -1060,13 +1180,16 @@ function synthesizeLocalizedFallbackPlaces(
     const spotLng = Number((lng + tpl.dLng).toFixed(6));
     const hash = hashString(`${tpl.name}-${spotLat}-${spotLng}`);
     const reviewCount = 340 + (hash % 520);
-    const specialties = defaultSpecialtiesForCategory(tpl.category);
+    const specialties = defaultSpecialtiesForCategory(
+      tpl.category,
+      idx === 0 ? cravingClean : '',
+    );
     const walkMins = estimateWalkMins(
       haversineDistanceKm({ lat, lng }, { lat: spotLat, lng: spotLng }),
     );
 
     return {
-      id: `area-${slugBase}-${tpl.suffix}-${idx + 1}`,
+      id: `area-${slugBase}-${cravingSlug || 'all'}-${tpl.suffix}-${idx + 1}`,
       name: tpl.name,
       neighborhood,
       city,
@@ -1099,15 +1222,108 @@ function synthesizeLocalizedFallbackPlaces(
   });
 }
 
-/**
- * Queries the free OpenStreetMap Overpass API (strict 4s timeout) for real nearby
- * restaurants, cafes, bakeries, and bars within ~1.4 km around `(lat, lng)`,
- * mapping up to 6 real places into full `Place` objects with graceful fallback.
- */
-export async function fetchNearbyDiningPlaces(
+async function fetchDirectPhotonPlaces(
   lat: number,
   lng: number,
   areaLabel: string,
+  cravingQuery: string,
+): Promise<Place[]> {
+  const q = cravingQuery.trim() || 'cafe';
+  const params = new URLSearchParams({
+    q,
+    lat: lat.toFixed(5),
+    lon: lng.toFixed(5),
+    limit: '10',
+  });
+
+  try {
+    const res = await fetchWithTimeout(
+      `https://photon.komoot.io/api/?${params.toString()}`,
+      3200,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { features?: PhotonFeature[] };
+    const features = Array.isArray(data.features) ? data.features : [];
+    const areaParts = areaLabel.split(',').map((p) => stripEmojis(p.trim())).filter(Boolean);
+    const defaultSub = areaParts[0] || 'Neighborhood';
+    const defaultCity = areaParts[1] || areaParts[0] || 'City';
+
+    const out: Place[] = [];
+    for (let idx = 0; idx < features.length; idx += 1) {
+      const f = features[idx];
+      const coords = f.geometry?.coordinates;
+      if (!coords || coords.length < 2) continue;
+      const [rLng, rLat] = coords;
+      if (!Number.isFinite(rLat) || !Number.isFinite(rLng)) continue;
+      const distKm = haversineDistanceKm({ lat, lng }, { lat: rLat, lng: rLng });
+      if (distKm > 10) continue;
+
+      const props = f.properties ?? {};
+      const name = stripEmojis(props.name || '');
+      if (!name || name.length < 2 || name.length > 52) continue;
+
+      const osmVal = (props.osm_value || '').toLowerCase();
+      const osmKey = (props.osm_key || '').toLowerCase();
+      const isDining =
+        ['restaurant', 'cafe', 'bar', 'pub', 'bakery', 'fast_food', 'ice_cream', 'food_court'].includes(osmVal) ||
+        (osmKey === 'shop' && ['bakery', 'coffee', 'tea', 'pastry', 'confectionery'].includes(osmVal));
+      if (!isDining) continue;
+
+      const category = inferPlaceCategory(name, cravingQuery, osmVal, out.length);
+      const hash = hashString(`${props.osm_id || idx}-${name}`);
+      const rating = Number((4.6 + (hash % 4) * 0.1).toFixed(1));
+      const reviewCount = 180 + (hash % 700);
+      const subArea = stripEmojis(props.district || props.suburb || defaultSub);
+      const spotCity = stripEmojis(props.city || props.state || defaultCity);
+      const street = props.street
+        ? `${props.housenumber ? `${props.housenumber} ` : ''}${props.street}`
+        : '';
+      const specialties = defaultSpecialtiesForCategory(category, cravingQuery);
+
+      out.push({
+        id: `ph-${props.osm_id || hash}`,
+        name,
+        neighborhood: subArea,
+        city: spotCity,
+        address: stripEmojis(street ? `${street}, ${subArea}, ${spotCity}` : `${subArea}, ${spotCity}`),
+        lat: Number(rLat.toFixed(6)),
+        lng: Number(rLng.toFixed(6)),
+        rating,
+        reviewCount,
+        priceLevel: category === 'rooftop' ? '$$$' : '$$',
+        walkMins: Math.min(35, estimateWalkMins(distKm)),
+        openUntil: parseCleanClosingHour(undefined, category),
+        category,
+        image: FOOD_IMAGES[category],
+        quote: defaultQuoteForCategory(name, subArea, category),
+        specialties,
+        vibeTags: defaultVibesForCategory(category),
+        matchScore: Math.max(89, 97 - out.length * 2),
+        consensusCount: out.length < 3 ? 5 : 4,
+        socialProofs: buildSocialProofsForSpot(
+          name,
+          subArea,
+          Number(rLat.toFixed(6)),
+          Number(rLng.toFixed(6)),
+          rating,
+          reviewCount,
+          specialties[0],
+          hash,
+        ),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+async function fetchDirectOverpassPlaces(
+  lat: number,
+  lng: number,
+  areaLabel: string,
+  cravingQuery: string,
 ): Promise<Place[]> {
   const parts = areaLabel
     .split(',')
@@ -1116,23 +1332,41 @@ export async function fetchNearbyDiningPlaces(
   const neighborhood = parts[0] || 'Neighborhood';
   const city = parts[1] || parts[0] || 'City';
 
-  const overpassQuery = `[out:json][timeout:4];(node["amenity"~"^(restaurant|cafe|bakery|bar)$"]["name"](around:1400,${lat.toFixed(5)},${lng.toFixed(5)});way["amenity"~"^(restaurant|cafe|bakery|bar)$"]["name"](around:1400,${lat.toFixed(5)},${lng.toFixed(5)}););out center 28;`;
+  const qLower = cravingQuery.toLowerCase().trim();
+  const radius = qLower ? 2000 : 1500;
+  let filter = '["amenity"~"^(restaurant|cafe|bakery|bar|fast_food)$"]["name"]';
+  if (/coffee|cafe|espresso|latte|matcha|tea/.test(qLower)) {
+    filter = '["amenity"~"^(cafe|bakery)$"]["name"]';
+  } else if (/bar|rooftop|cocktail|wine|pub/.test(qLower)) {
+    filter = '["amenity"~"^(bar|pub|restaurant)$"]["name"]';
+  }
 
-  try {
-    const response = await fetchWithTimeout(
-      'https://overpass-api.de/api/interpreter',
-      4000,
-      {
+  const token = qLower
+    .split(/\s+/)
+    .find((w) => w.length >= 3 && /^[a-z]+$/i.test(w));
+
+  const overpassQuery =
+    token && !/coffee|cafe|bar|bakery|restaurant|dinner|lunch|brunch|late/.test(token)
+      ? `[out:json][timeout:4];(node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["cuisine"~"${token}",i]["name"](around:${radius},${lat.toFixed(5)},${lng.toFixed(5)});node["amenity"~"^(restaurant|cafe|fast_food|bar|bakery)$"]["name"~"${token}",i](around:${radius},${lat.toFixed(5)},${lng.toFixed(5)});node${filter}(around:1400,${lat.toFixed(5)},${lng.toFixed(5)}););out center 28;`
+      : `[out:json][timeout:4];(node${filter}(around:${radius},${lat.toFixed(5)},${lng.toFixed(5)});way${filter}(around:${radius},${lat.toFixed(5)},${lng.toFixed(5)}););out center 28;`;
+
+  const mirrors = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+  ];
+
+  for (const endpoint of mirrors) {
+    try {
+      const response = await fetchWithTimeout(endpoint, 4000, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
           Accept: 'application/json',
         },
         body: `data=${encodeURIComponent(overpassQuery)}`,
-      },
-    );
+      });
 
-    if (response.ok) {
+      if (!response.ok) continue;
       const payload = (await response.json()) as {
         elements?: OverpassElement[];
       };
@@ -1150,9 +1384,7 @@ export async function fetchNearbyDiningPlaces(
       for (const el of elements) {
         const rawName = el.tags?.['name:en'] || el.tags?.name || '';
         const cleanName = stripEmojis(rawName);
-        if (!cleanName || cleanName.length < 2 || cleanName.length > 48) {
-          continue;
-        }
+        if (!cleanName || cleanName.length < 2 || cleanName.length > 48) continue;
         const normKey = cleanName.toLowerCase();
         if (seenNames.has(normKey)) continue;
 
@@ -1173,12 +1405,16 @@ export async function fetchNearbyDiningPlaces(
         if (el.tags?.cuisine) richness += 3;
         if (el.tags?.opening_hours) richness += 2;
         if (el.tags?.['addr:street'] || el.tags?.['addr:full']) richness += 2;
-        if (el.tags?.website || el.tags?.['contact:instagram']) richness += 2;
+        if (
+          token &&
+          `${cleanName} ${el.tags?.cuisine || ''} ${el.tags?.amenity || ''}`
+            .toLowerCase()
+            .includes(token)
+        ) {
+          richness += 12;
+        }
 
-        const distKm = haversineDistanceKm(
-          { lat, lng },
-          { lat: elLat, lng: elLng },
-        );
+        const distKm = haversineDistanceKm({ lat, lng }, { lat: elLat, lng: elLng });
         richness += Math.max(0, 2 - distKm);
 
         scoredCandidates.push({
@@ -1191,28 +1427,21 @@ export async function fetchNearbyDiningPlaces(
       }
 
       scoredCandidates.sort((a, b) => b.richness - a.richness);
-      const topElements = scoredCandidates.slice(0, 6);
+      const topElements = scoredCandidates.slice(0, 8);
 
-      if (topElements.length >= 2) {
+      if (topElements.length > 0) {
         return topElements.map((item, idx) => {
           const tags = item.el.tags ?? {};
           const cuisineRaw = (tags.cuisine || '').replace(/[;_]/g, ', ');
           const amenityRaw = tags.amenity || 'restaurant';
-          const category = inferPlaceCategory(
-            item.name,
-            cuisineRaw,
-            amenityRaw,
-            idx,
-          );
+          const category = inferPlaceCategory(item.name, cuisineRaw, amenityRaw, idx);
           const hash = hashString(`${item.el.id}-${item.name}`);
           const rating = Number((4.6 + (hash % 4) * 0.1).toFixed(1));
           const reviewCount = 190 + (hash % 740);
           const priceOptions: Array<'$' | '$$' | '$$$'> = ['$', '$$', '$$', '$$$'];
           const priceLevel =
-            category === 'rooftop'
-              ? '$$$'
-              : priceOptions[hash % priceOptions.length];
-          const matchScore = Math.min(98, Math.max(90, 98 - idx * 2));
+            category === 'rooftop' ? '$$$' : priceOptions[hash % priceOptions.length];
+          const matchScore = Math.min(98, Math.max(89, 98 - idx * 2));
           const consensusCount = idx < 3 ? 5 : 4;
 
           const street = tags['addr:street']
@@ -1225,14 +1454,13 @@ export async function fetchNearbyDiningPlaces(
                 tags['addr:district'] ||
                 neighborhood,
             ) || neighborhood;
-          const spotCity =
-            stripEmojis(tags['addr:city'] || city) || city;
+          const spotCity = stripEmojis(tags['addr:city'] || city) || city;
           const address = stripEmojis(
             tags['addr:full'] ||
               (street ? `${street}, ${subArea}, ${spotCity}` : `${subArea}, ${spotCity}`),
           );
 
-          const baseSpecialties = defaultSpecialtiesForCategory(category);
+          const baseSpecialties = defaultSpecialtiesForCategory(category, cravingQuery);
           const cuisineTokens = cuisineRaw
             .split(',')
             .map((c) => stripEmojis(c.trim()))
@@ -1287,10 +1515,89 @@ export async function fetchNearbyDiningPlaces(
           };
         });
       }
+    } catch {
+      // Try next Overpass mirror
     }
-  } catch {
-    // Overpass timed out or unreachable — fall back gracefully
   }
 
-  return synthesizeLocalizedFallbackPlaces(lat, lng, areaLabel);
+  return [];
+}
+
+/**
+ * Fetches real craving-aware dining places around `(lat, lng)`.
+ * Tries Cloudflare Pages Function `GET /api/places` first, then falls back cleanly
+ * to direct Photon + multi-mirror Overpass queries before offline localized fallback.
+ */
+export async function fetchNearbyDiningPlaces(
+  lat: number,
+  lng: number,
+  areaLabel: string,
+  cravingQuery?: string,
+): Promise<Place[]> {
+  const cleanCraving = stripEmojis(cravingQuery || '').trim();
+  const cacheKey = `${lat.toFixed(3)},${lng.toFixed(3)},${cleanCraving.toLowerCase()}`;
+  const cached = PLACES_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < PLACES_CACHE_TTL_MS) {
+    return cached.places.map((p) => ({ ...p }));
+  }
+
+  // 1. Prefer Cloudflare Pages Function `/api/places` (Nominatim + Photon + Overpass mirrors)
+  if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
+    try {
+      const params = new URLSearchParams({
+        lat: lat.toFixed(5),
+        lng: lng.toFixed(5),
+        area: areaLabel,
+        limit: '8',
+      });
+      if (cleanCraving) {
+        params.set('q', cleanCraving);
+      }
+      const res = await fetchWithTimeout(`/api/places?${params.toString()}`, 4500, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      });
+      const contentType = res.headers.get('Content-Type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const data = (await res.json()) as {
+          places?: Place[];
+          source?: string;
+        };
+        if (
+          Array.isArray(data.places) &&
+          data.places.length > 0 &&
+          data.source === 'live-osm'
+        ) {
+          PLACES_CACHE.set(cacheKey, { ts: Date.now(), places: data.places });
+          return data.places;
+        }
+      }
+    } catch {
+      // Continue to direct client-side OSM queries (e.g. vite preview)
+    }
+  }
+
+  // 2. Direct client-side Photon + multi-mirror Overpass (works on vite preview & static hosting)
+  const [photonPlaces, overpassPlaces] = await Promise.all([
+    fetchDirectPhotonPlaces(lat, lng, areaLabel, cleanCraving),
+    fetchDirectOverpassPlaces(lat, lng, areaLabel, cleanCraving),
+  ]);
+
+  const seenNames = new Set<string>();
+  const merged: Place[] = [];
+  for (const spot of [...photonPlaces, ...overpassPlaces]) {
+    const key = spot.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!key || seenNames.has(key)) continue;
+    seenNames.add(key);
+    merged.push(spot);
+    if (merged.length >= 8) break;
+  }
+
+  if (merged.length > 0) {
+    PLACES_CACHE.set(cacheKey, { ts: Date.now(), places: merged });
+    return merged;
+  }
+
+  // 3. Offline fallback ONLY when every real OSM query returned empty/failed
+  return synthesizeLocalizedFallbackPlaces(lat, lng, areaLabel, cleanCraving);
 }

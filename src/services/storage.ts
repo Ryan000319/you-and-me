@@ -13,6 +13,15 @@ import type {
   ThemeKey,
 } from '../types';
 
+export interface FirebaseWebConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  appId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+}
+
 export const STORAGE_KEYS = {
   settings: 'you_and_me.v1.settings',
   threads: 'you_and_me.v1.threads',
@@ -20,6 +29,7 @@ export const STORAGE_KEYS = {
   visitedStampIds: 'you_and_me.v1.visited_stamp_ids',
   customPlaces: 'you_and_me.v1.custom_places',
   openRouterVerifier: 'you_and_me.v1.openrouter_pkce_verifier',
+  firebaseConfig: 'you_and_me.v1.firebase_config',
 } as const;
 
 const VALID_THEMES: ThemeKey[] = ['patisserie', 'peach', 'lavender'];
@@ -284,6 +294,90 @@ export function clearOpenRouterVerifier(): void {
   } catch {
     // Ignore
   }
+}
+
+function readEnvFirebaseConfig(): FirebaseWebConfig | null {
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    if (!env) return null;
+    const apiKey = (env.VITE_FIREBASE_API_KEY || '').trim();
+    const projectId = (env.VITE_FIREBASE_PROJECT_ID || '').trim();
+    const appId = (env.VITE_FIREBASE_APP_ID || '').trim();
+    const authDomain = (
+      env.VITE_FIREBASE_AUTH_DOMAIN ||
+      (projectId ? `${projectId}.firebaseapp.com` : '')
+    ).trim();
+    if (!apiKey || !projectId || !appId) return null;
+    return {
+      apiKey,
+      authDomain,
+      projectId,
+      appId,
+      storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET?.trim() || undefined,
+      messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function loadFirebaseConfig(): FirebaseWebConfig | null {
+  const stored = readJson<Partial<FirebaseWebConfig>>(STORAGE_KEYS.firebaseConfig);
+  if (
+    stored &&
+    typeof stored.apiKey === 'string' &&
+    stored.apiKey.trim().length > 4 &&
+    typeof stored.projectId === 'string' &&
+    stored.projectId.trim().length > 1 &&
+    typeof stored.appId === 'string' &&
+    stored.appId.trim().length > 4
+  ) {
+    const projectId = stored.projectId.trim();
+    return {
+      apiKey: stored.apiKey.trim(),
+      projectId,
+      appId: stored.appId.trim(),
+      authDomain:
+        typeof stored.authDomain === 'string' && stored.authDomain.trim().length > 0
+          ? stored.authDomain.trim()
+          : `${projectId}.firebaseapp.com`,
+      storageBucket:
+        typeof stored.storageBucket === 'string' && stored.storageBucket.trim()
+          ? stored.storageBucket.trim()
+          : undefined,
+      messagingSenderId:
+        typeof stored.messagingSenderId === 'string' && stored.messagingSenderId.trim()
+          ? stored.messagingSenderId.trim()
+          : undefined,
+    };
+  }
+  return readEnvFirebaseConfig();
+}
+
+export function saveFirebaseConfig(config: FirebaseWebConfig | null): void {
+  const local = getStorage('local');
+  if (!local) return;
+  if (!config || !config.apiKey.trim() || !config.projectId.trim() || !config.appId.trim()) {
+    try {
+      local.removeItem(STORAGE_KEYS.firebaseConfig);
+    } catch {
+      // Ignore
+    }
+    return;
+  }
+  const projectId = config.projectId.trim();
+  writeJson(STORAGE_KEYS.firebaseConfig, {
+    apiKey: config.apiKey.trim(),
+    projectId,
+    appId: config.appId.trim(),
+    authDomain: config.authDomain.trim() || `${projectId}.firebaseapp.com`,
+    storageBucket: config.storageBucket?.trim() || undefined,
+    messagingSenderId: config.messagingSenderId?.trim() || undefined,
+  });
+}
+
+export function clearFirebaseConfig(): void {
+  saveFirebaseConfig(null);
 }
 
 export function resetWorkspaceStorage(): void {

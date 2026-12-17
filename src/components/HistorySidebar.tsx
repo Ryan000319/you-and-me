@@ -14,7 +14,7 @@ interface HistorySidebarProps {
 }
 
 const PROVIDER_SHORT: Record<AiProviderKey, string> = {
-  demo: 'Instant AI',
+  demo: 'Live Map Search',
   gemini: 'Gemini 2.5',
   openrouter: 'OpenRouter',
   openai: 'ChatGPT',
@@ -46,6 +46,8 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
             <img
               src="/images/brand-emblem.png"
               alt="You and Me emblem"
+              width={36}
+              height={36}
               className="brand-emblem-img"
             />
           </div>

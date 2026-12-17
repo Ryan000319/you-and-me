@@ -88,6 +88,7 @@ export interface ChatMessage {
   discoveryTrace?: DiscoveryTrace;
   placeIds?: string[];
   rsvpMeta?: RsvpMeta;
+  isError?: boolean;
 }
 
 export interface MidpointInfo {

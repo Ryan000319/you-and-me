@@ -42,10 +42,12 @@ export interface ActiveLocationContext {
 export interface ExtendedDiscoveryQueryParams extends DiscoveryQueryParams {
   activeLocation?: ActiveLocationContext;
   availablePlaces?: Place[];
+  excludePlaceIds?: string[];
 }
 
 export interface ExtendedDiscoveryQueryResult extends DiscoveryQueryResult {
   resolvedLocation?: ActiveLocationContext;
+  isError?: boolean;
 }
 
 export interface ProviderMeta {
@@ -64,16 +66,16 @@ export interface ProviderMeta {
 export const PROVIDER_META: Record<AiProviderKey, ProviderMeta> = {
   demo: {
     key: 'demo',
-    label: 'Smart Instant Mode',
-    shortLabel: 'Instant',
-    badge: 'Zero setup',
+    label: 'Live Map Search',
+    shortLabel: 'Live Search',
+    badge: 'Free · No AI key',
     description:
-      'Built-in couple dining engine with live multi-app trace, craving mixer, and link pinning at $0.',
+      'Free live OpenStreetMap venue discovery around your city with multi-app trace and link pinning — no AI key required.',
     docsUrl: '',
     keyPlaceholder: '',
     requiresKey: false,
-    defaultModel: 'Smart Instant Mode',
-    suggestedModels: ['Smart Instant Mode'],
+    defaultModel: 'Live Map Search',
+    suggestedModels: ['Live Map Search'],
   },
   gemini: {
     key: 'gemini',
@@ -124,7 +126,7 @@ export const PROVIDER_META: Record<AiProviderKey, ProviderMeta> = {
     shortLabel: 'Claude',
     badge: 'BYOK',
     description:
-      'Direct browser-to-Anthropic calls using your own key stored strictly in local device storage.',
+      'Direct browser-to-Anthropic calls (via stateless proxy when hosted) using your own key stored strictly on device.',
     docsUrl: 'https://console.anthropic.com/settings/keys',
     keyPlaceholder: 'sk-ant-...',
     requiresKey: true,
@@ -163,47 +165,6 @@ interface ResolvedLinkMetadata {
   canonicalUrl: string;
 }
 
-async function resolveLinkViaCloudflareFunction(
-  url: string,
-  timeoutMs = 2500,
-): Promise<ResolvedLinkMetadata | null> {
-  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
-    return null;
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch('/api/resolve-link', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
-      signal: controller.signal,
-    });
-    if (!response.ok) return null;
-    const contentType = response.headers.get('Content-Type') || '';
-    if (!contentType.includes('application/json')) return null;
-
-    const data = (await response.json()) as Partial<ResolvedLinkMetadata>;
-    if (!data || typeof data !== 'object') return null;
-    return {
-      title: typeof data.title === 'string' ? stripEmojis(data.title) : '',
-      description:
-        typeof data.description === 'string' ? stripEmojis(data.description) : '',
-      image: typeof data.image === 'string' ? data.image : '',
-      source: data.source || 'maps',
-      canonicalUrl:
-        typeof data.canonicalUrl === 'string' && data.canonicalUrl
-          ? data.canonicalUrl
-          : url,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 const ALL_SOCIAL_SOURCES: SocialSourceKey[] = [
   'maps',
   'xhs',
@@ -223,7 +184,55 @@ const CATEGORY_IMAGE_MAP: Record<PlaceCategory, string> = {
   brunch: '/images/foods/bistro.jpg',
 };
 
+const CRAVING_PATTERNS: Array<{ keyword: string; regex: RegExp }> = [
+  { keyword: 'dim sum', regex: /\bdim\s*sum\b/i },
+  { keyword: 'nasi lemak', regex: /\bnasi\s*lemak\b/i },
+  { keyword: 'fried chicken', regex: /\bfried\s*chicken\b/i },
+  { keyword: 'bubble tea', regex: /\b(?:bubble\s*tea|boba)\b/i },
+  { keyword: 'ice cream', regex: /\b(?:ice\s*cream|gelato)\b/i },
+  { keyword: 'ramen', regex: /\b(?:ramen|noodle|noodles|udon|soba)\b/i },
+  { keyword: 'sushi', regex: /\b(?:sushi|omakase|sashimi)\b/i },
+  { keyword: 'coffee', regex: /\b(?:coffee|espresso|latte|cappuccino|roastery)\b/i },
+  { keyword: 'matcha', regex: /\b(?:matcha|hojicha|tea\s*house)\b/i },
+  { keyword: 'burger', regex: /\b(?:burger|burgers|smashburger)\b/i },
+  { keyword: 'korean', regex: /\b(?:korean|kbbq|bibimbap|kimchi)\b/i },
+  { keyword: 'steak', regex: /\b(?:steak|steakhouse|wagyu|grill)\b/i },
+  { keyword: 'bakery', regex: /\b(?:bakery|pastry|patisserie|croissant|cake)\b/i },
+  { keyword: 'dessert', regex: /\b(?:dessert|parfait|sweet|sweets|tiramisu|waffle)\b/i },
+  { keyword: 'pasta', regex: /\b(?:pasta|italian|trattoria|osteria|spaghetti|risotto)\b/i },
+  { keyword: 'pizza', regex: /\b(?:pizza|pizzeria)\b/i },
+  { keyword: 'thai', regex: /\b(?:thai|tom\s*yum|pad\s*thai|spicy)\b/i },
+  { keyword: 'seafood', regex: /\b(?:seafood|oyster|crab|lobster|fish)\b/i },
+  { keyword: 'brunch', regex: /\b(?:brunch|pancake|pancakes|breakfast|eggs)\b/i },
+  { keyword: 'bar', regex: /\b(?:rooftop|cocktail|cocktails|wine\s*bar|bar|pub|speakeasy)\b/i },
+  { keyword: 'mexican', regex: /\b(?:taco|tacos|mexican|burrito)\b/i },
+  { keyword: 'indian', regex: /\b(?:indian|curry|biryani|naan)\b/i },
+  { keyword: 'vietnamese', regex: /\b(?:vietnamese|pho|banh\s*mi)\b/i },
+  { keyword: 'hotpot', regex: /\b(?:hotpot|hot\s*pot|shabu|steamboat)\b/i },
+  { keyword: 'bbq', regex: /\b(?:bbq|barbecue|yakitori)\b/i },
+  { keyword: 'cafe', regex: /\b(?:cafe|café|coffee\s*shop)\b/i },
+  { keyword: 'bistro', regex: /\b(?:bistro|romantic|dinner|anniversary)\b/i },
+];
+
+const VARIATION_EXPLORE_CYCLE = [
+  'cafe',
+  'bistro',
+  'bakery',
+  'bar',
+  'ramen',
+  'italian',
+  'restaurant',
+];
+
 let surpriseCursor = 0;
+let replyStyleCursor = 0;
+let recentAreaKey = '';
+let recentRecommendedIds: string[] = [];
+
+export function resetRecentRecommendations(): void {
+  recentRecommendedIds = [];
+  recentAreaKey = '';
+}
 
 export function isProviderConfigured(
   provider: AiProviderKey,
@@ -235,6 +244,27 @@ export function isProviderConfigured(
   }
   const key = settings.providerKeys[provider];
   return Boolean(key && key.trim().length > 4);
+}
+
+/**
+ * Extracts a concrete food/drink craving keyword from the prompt or Craving Mixer.
+ */
+export function extractCravingKeyword(
+  prompt: string,
+  cravingMixer?: CravingMixerInput,
+): string {
+  const combined = [
+    prompt,
+    cravingMixer?.personACraving ?? '',
+    cravingMixer?.personBCraving ?? '',
+  ].join(' ');
+
+  for (const item of CRAVING_PATTERNS) {
+    if (item.regex.test(combined)) {
+      return item.keyword;
+    }
+  }
+  return '';
 }
 
 /**
@@ -377,7 +407,17 @@ export function extractExplicitLocationFromPrompt(
     if (words.some((w) => /^\d+$/.test(w))) continue;
     if (
       words.every((w) =>
-        ['cozy', 'quiet', 'cute', 'sunny', 'warm', 'romantic', 'place', 'spot', 'cafe'].includes(w),
+        [
+          'cozy',
+          'quiet',
+          'cute',
+          'sunny',
+          'warm',
+          'romantic',
+          'place',
+          'spot',
+          'cafe',
+        ].includes(w),
       )
     ) {
       continue;
@@ -389,13 +429,56 @@ export function extractExplicitLocationFromPrompt(
   return null;
 }
 
+async function resolveLinkViaCloudflareFunction(
+  url: string,
+  timeoutMs = 2500,
+): Promise<ResolvedLinkMetadata | null> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch('/api/resolve-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const contentType = response.headers.get('Content-Type') || '';
+    if (!contentType.includes('application/json')) return null;
+
+    const data = (await response.json()) as Partial<ResolvedLinkMetadata>;
+    if (!data || typeof data !== 'object') return null;
+    return {
+      title: typeof data.title === 'string' ? stripEmojis(data.title) : '',
+      description:
+        typeof data.description === 'string'
+          ? stripEmojis(data.description)
+          : '',
+      image: typeof data.image === 'string' ? data.image : '',
+      source: data.source || 'maps',
+      canonicalUrl:
+        typeof data.canonicalUrl === 'string' && data.canonicalUrl
+          ? data.canonicalUrl
+          : url,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // OpenRouter OAuth PKCE (S256)
 // ---------------------------------------------------------------------------
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
+  for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
   }
   return btoa(binary)
@@ -416,9 +499,6 @@ async function computeS256Challenge(verifier: string): Promise<string> {
   return bytesToBase64Url(new Uint8Array(digest));
 }
 
-/**
- * Initiates the OpenRouter OAuth PKCE redirect flow (zero backend required).
- */
 export async function startOpenRouterPkceLogin(
   callbackUrl?: string,
 ): Promise<void> {
@@ -443,9 +523,6 @@ export async function startOpenRouterPkceLogin(
   window.location.assign(authUrl.toString());
 }
 
-/**
- * Exchanges an OpenRouter OAuth `?code=...` parameter for a client-side API key.
- */
 export async function handleOpenRouterCallback(
   code: string,
 ): Promise<{ key: string }> {
@@ -514,11 +591,26 @@ function emitTrace(
   }
 }
 
+async function fetchWithTimeout(
+  url: string,
+  timeoutMs: number,
+  init?: RequestInit,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function extractParsedTags(
   prompt: string,
   cravingMixer?: CravingMixerInput,
   pastedMatch?: PastedUrlMatch | null,
   areaLabel?: string,
+  cravingKeyword?: string,
 ): string[] {
   const combined = [
     prompt,
@@ -544,6 +636,9 @@ function extractParsedTags(
       add(shortArea);
     }
   }
+  if (cravingKeyword) {
+    add(cravingKeyword);
+  }
   if (pastedMatch) {
     add(`${pastedMatch.platformName} link`);
     add('pin extraction');
@@ -558,26 +653,26 @@ function extractParsedTags(
     }
   }
   if (/surprise|random|spin|pick for us/.test(combined)) add('surprise spin');
+  if (/\b(more|other|another|different|else)\b/.test(combined)) add('fresh picks');
   if (/ramen|noodle|broth|yuzu|shoyu|gyoza/.test(combined)) add('warm ramen');
-  if (/matcha|tea|hojicha|cafe|coffee|daifuku/.test(combined)) add('matcha cafe');
+  if (/coffee|espresso|latte|roastery/.test(combined)) add('coffee');
+  if (/matcha|tea|hojicha|cafe|daifuku/.test(combined)) add('matcha cafe');
+  if (/burger|smashburger/.test(combined)) add('burgers');
   if (/dessert|parfait|cake|sweet|pastry|patisserie|peach/.test(combined)) add('patisserie');
   if (/thai|spicy|chili|basil|tom yum/.test(combined)) add('spicy thai');
   if (/pasta|italian|burrata|trattoria|pappardelle|cacio/.test(combined)) add('handmade pasta');
   if (/rooftop|romantic|anniversary|lantern|terrace|wine|bistro/.test(combined)) {
-    add('romantic terrace');
+    add('romantic evening');
   }
   if (/brunch|pancake|morning|sunny|breakfast|eggs|sunday/.test(combined)) add('sunny brunch');
   if (/late|midnight|after 11|11 pm|post-movie|open late/.test(combined)) add('open late');
   if (/under \$25|under \$20|budget|cheap|affordable|casual/.test(combined)) add('under $25');
   if (/quiet|cozy|booth|intimate|date/.test(combined)) add('cozy date');
-  if (/halfway|midpoint|between us|canal|nakameguro|daikanyama|ebisu/.test(combined)) {
-    add('halfway zone');
-  }
 
   if (tags.length < 3) {
     add('couple friendly');
-    add('verified open');
-    add('halfway zone');
+    add('live map search');
+    add('nearby');
   }
 
   return tags.slice(0, 6);
@@ -588,8 +683,10 @@ function buildInitialSteps(
   pastedMatch: PastedUrlMatch | null,
   providerLabel: string,
   areaLabel?: string,
+  cravingKeyword?: string,
 ): DiscoveryStep[] {
   const shortArea = areaLabel ? areaLabel.split(',')[0].trim() : '';
+  const cravingPart = cravingKeyword ? `"${cravingKeyword}"` : 'dining spots';
   const steps: DiscoveryStep[] = [
     {
       id: 'step-parser',
@@ -601,8 +698,8 @@ function buildInitialSteps(
       detail: pastedMatch
         ? `Extracting venue clues from ${pastedMatch.platformName} link and matching coordinates`
         : shortArea
-          ? `Identifying dishes, mood, and nearby spots around ${shortArea}`
-          : 'Identifying dishes, mood, budget, and halfway midpoint',
+          ? `Searching ${cravingPart} around ${shortArea}`
+          : `Identifying ${cravingPart}, mood, budget, and midpoint`,
       countLabel: 'Reading',
     },
   ];
@@ -645,10 +742,25 @@ interface ScoredPlace {
   score: number;
 }
 
+function mergeUniquePlaces(primary: Place[], secondary: Place[]): Place[] {
+  const byKey = new Map<string, Place>();
+  for (const place of [...primary, ...secondary]) {
+    if (!place || !place.name) continue;
+    const norm = place.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!byKey.has(norm) && !byKey.has(place.id)) {
+      byKey.set(norm, place);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
 function rankPlacesForQuery(
   pool: Place[],
   prompt: string,
   enabledSources: SocialSourceKey[],
+  cravingKeyword: string,
+  excludedIds: Set<string>,
+  isRefreshIntent: boolean,
   cravingMixer?: CravingMixerInput,
   pastedMatch?: PastedUrlMatch | null,
   midpoint?: MidpointInfo,
@@ -656,6 +768,7 @@ function rankPlacesForQuery(
 ): { ranked: Place[]; mode: string } {
   const text = [
     prompt,
+    cravingKeyword,
     cravingMixer?.personACraving ?? '',
     cravingMixer?.personBCraving ?? '',
     pastedMatch?.slugHint ?? '',
@@ -667,9 +780,11 @@ function rankPlacesForQuery(
   const wantsThai = /thai|spicy|chili|basil|tom yum|fusion|compromise/.test(text);
   const wantsPasta = /pasta|italian|burrata|trattoria|pappardelle|cacio/.test(text);
   const wantsRamen = /ramen|noodle|broth|yuzu|shoyu|gyoza/.test(text);
-  const wantsMatcha = /matcha|tea|hojicha|cafe|coffee|daifuku|xhs|xiaohongshu/.test(text);
-  const wantsDessert = /dessert|parfait|cake|sweet|patisserie|peach|strawberry/.test(text);
-  const wantsRooftop = /rooftop|romantic|anniversary|terrace|lantern|fancy|bistro|dinner/.test(text);
+  const wantsCoffee = /\b(?:coffee|espresso|latte|cappuccino|roastery|cafe)\b/.test(text);
+  const wantsMatcha = /matcha|tea|hojicha|daifuku|xhs|xiaohongshu/.test(text);
+  const wantsBurger = /\b(?:burger|burgers|smashburger)\b/.test(text);
+  const wantsDessert = /dessert|parfait|cake|sweet|patisserie|peach|strawberry|bakery|pastry/.test(text);
+  const wantsRooftop = /rooftop|romantic|anniversary|terrace|lantern|fancy|bistro|dinner|bar|cocktail/.test(text);
   const wantsBrunch = /brunch|pancake|morning|sunny|sunday|breakfast|eggs|besties/.test(text);
   const wantsLate = /late|midnight|after 11|11 pm|post-movie|open late|night/.test(text);
   const wantsBudget = /under \$25|under \$20|budget|cheap|affordable|\$25|\$20/.test(text);
@@ -678,17 +793,29 @@ function rankPlacesForQuery(
   if (pastedMatch) mode = 'paste-link';
   else if (cravingMixer) mode = 'mixer';
   else if (isSurprise) mode = 'surprise';
+  else if (isRefreshIntent && !cravingKeyword) mode = 'refresh';
   else if (wantsThai && wantsPasta) mode = 'compromise';
+  else if (cravingKeyword) mode = `craving:${cravingKeyword}`;
   else if (wantsRamen) mode = 'ramen';
+  else if (wantsCoffee) mode = 'coffee';
   else if (wantsMatcha || wantsDessert) mode = 'matcha';
+  else if (wantsBurger) mode = 'burger';
   else if (wantsRooftop) mode = 'rooftop';
   else if (wantsBrunch) mode = 'brunch';
   else if (wantsLate) mode = 'late';
 
   const anchorPoint = midpoint ?? activeLocation;
 
-  const scored: ScoredPlace[] = pool.map((place) => {
-    let score = place.rating * 10 + place.matchScore * 0.3;
+  // Prefer non-excluded places when at least 2 fresh options exist
+  const freshPool = pool.filter((p) => !excludedIds.has(p.id));
+  const workingPool = freshPool.length >= 2 ? freshPool : pool;
+
+  const scored: ScoredPlace[] = workingPool.map((place) => {
+    let score = place.rating * 10 + place.matchScore * 0.25;
+    if (excludedIds.has(place.id)) {
+      score -= 95;
+    }
+
     const haystack = [
       place.name,
       place.neighborhood,
@@ -701,6 +828,10 @@ function rankPlacesForQuery(
       .join(' ')
       .toLowerCase();
 
+    if (cravingKeyword && haystack.includes(cravingKeyword.toLowerCase())) {
+      score += 48;
+    }
+
     const tokens = text
       .split(/[^a-z0-9]+/)
       .filter(
@@ -710,7 +841,9 @@ function rankPlacesForQuery(
             'want',
             'with',
             'near',
+            'nearby',
             'spot',
+            'spots',
             'food',
             'date',
             'they',
@@ -720,11 +853,17 @@ function rankPlacesForQuery(
             'good',
             'best',
             'cute',
+            'something',
+            'else',
+            'more',
+            'other',
+            'another',
+            'different',
           ].includes(tok),
       );
     for (const token of tokens) {
       if (haystack.includes(token)) {
-        score += 14;
+        score += 18;
       }
     }
 
@@ -737,15 +876,23 @@ function rankPlacesForQuery(
         wantsThai &&
         (place.category === 'fusion' || haystack.includes('thai') || haystack.includes('chili'))
       ) {
-        score += 40;
+        score += 42;
       }
       if (wantsPasta && (place.category === 'pasta' || place.category === 'fusion')) {
-        score += 38;
+        score += 42;
       }
     }
 
-    if (wantsRamen && place.category === 'ramen') score += 45;
+    if (wantsRamen && (place.category === 'ramen' || haystack.includes('ramen') || haystack.includes('noodle'))) {
+      score += 46;
+    }
+    if (wantsCoffee && (place.category === 'matcha' || place.category === 'brunch' || haystack.includes('coffee') || haystack.includes('cafe'))) {
+      score += 44;
+    }
     if (wantsMatcha && (place.category === 'matcha' || haystack.includes('matcha'))) score += 46;
+    if (wantsBurger && (haystack.includes('burger') || place.category === 'fusion' || place.category === 'bistro')) {
+      score += 46;
+    }
     if (wantsDessert && (place.category === 'dessert' || place.category === 'matcha')) score += 42;
     if (wantsRooftop && (place.category === 'rooftop' || place.category === 'bistro')) score += 48;
     if (wantsBrunch && (place.category === 'brunch' || place.category === 'dessert')) score += 46;
@@ -800,7 +947,7 @@ function rankPlacesForQuery(
       if (distKm < 3.5) {
         score += Math.max(0, 14 - distKm * 4);
       } else if (distKm > 15) {
-        score -= 25;
+        score -= 30;
       }
     }
 
@@ -811,31 +958,16 @@ function rankPlacesForQuery(
 
   let selected = scored.slice(0, 3).map((item) => item.place);
 
-  // Rotate Surprise Us pairings across both Tokyo seed places and localized area pools
-  if (isSurprise && pool.length >= 3) {
-    const surpriseGroups: string[][] = [
-      ['matcha-kissa-nori', 'menya-tsuki-ramen', 'atelier-sucre-parfait'],
-      ['lantern-terrace', 'trattoria-fiori', 'matcha-kissa-nori'],
-      ['siam-and-nonna', 'matcha-kissa-nori', 'yozora-yuzu-ramen'],
-      ['maison-soleil-brunch', 'atelier-sucre-parfait', 'trattoria-fiori'],
-    ];
+  // Rotate Surprise Us or refresh queries across remaining fresh items
+  if ((isSurprise || (isRefreshIntent && !cravingKeyword)) && workingPool.length >= 3) {
     const cursor = surpriseCursor;
     surpriseCursor += 1;
-    const groupIds = surpriseGroups[cursor % surpriseGroups.length];
-    const picked = groupIds
-      .map((id) => pool.find((p) => p.id === id))
-      .filter((p): p is Place => Boolean(p));
-
-    if (picked.length >= 2) {
-      selected = picked;
-    } else {
-      const count = Math.min(3, pool.length);
-      const rotated: Place[] = [];
-      for (let i = 0; i < count; i++) {
-        rotated.push(pool[(cursor + i) % pool.length]);
-      }
-      selected = rotated;
+    const rotated: Place[] = [];
+    const offset = cursor % workingPool.length;
+    for (let i = 0; i < Math.min(3, workingPool.length); i += 1) {
+      rotated.push(scored[(offset + i) % scored.length].place);
     }
+    selected = rotated;
   }
 
   const activeCount = Math.max(1, enabledSources.length);
@@ -917,9 +1049,9 @@ function buildStepCompletionDetail(
   switch (source) {
     case 'maps':
       return {
-        headline: 'Google Maps hours & ratings verified',
-        detail: `${topPlace.name} (${topPlace.rating} stars, open until ${topPlace.openUntil}) + ${Math.max(1, allPlaces.length - 1)} nearby`,
-        countLabel: `${10 + allPlaces.length * 2} open`,
+        headline: 'OpenStreetMap & Maps locations verified',
+        detail: `${topPlace.name} (${topPlace.neighborhood}, ${topPlace.walkMins} min walk) + ${Math.max(1, allPlaces.length - 1)} nearby`,
+        countLabel: `${allPlaces.length + 6} spots`,
         signalCount: 14,
         url: proof?.url || `https://maps.google.com/?q=${topPlace.lat},${topPlace.lng}`,
       };
@@ -970,6 +1102,7 @@ function buildInstantReply(
   places: Place[],
   mode: string,
   enabledSources: SocialSourceKey[],
+  cravingKeyword: string,
   cravingMixer?: CravingMixerInput,
   pastedMatch?: PastedUrlMatch | null,
   midpoint?: MidpointInfo,
@@ -977,6 +1110,7 @@ function buildInstantReply(
 ): { replyText: string; suggestedTitle: string } {
   const top = places[0];
   const second = places[1];
+  const third = places[2];
   const sourceNames = enabledSources
     .map((key) => SOCIAL_SOURCE_META[key].name)
     .join(', ');
@@ -984,13 +1118,15 @@ function buildInstantReply(
   const areaContext = activeLocation
     ? activeLocation.label.split(',')[0].trim()
     : top.neighborhood;
+  const styleVariant = replyStyleCursor % 3;
+  replyStyleCursor += 1;
 
   if (mode === 'paste-link' && pastedMatch) {
     const titleNote = pastedMatch.resolvedTitle
       ? ` ("${pastedMatch.resolvedTitle.slice(0, 72)}")`
       : '';
     return {
-      replyText: `Extracted your ${pastedMatch.platformName} link${titleNote} and pinned ${top.name} in ${top.neighborhood} (${top.matchScore}% match, open until ${top.openUntil}). I cross-checked ${sourceNames || 'Google Maps'} so you can see real hours, signature dishes (${top.specialties.slice(0, 2).join(' & ')}), and ${second ? `${second.name} nearby as an easy second stop.` : 'directions right on the map.'}`,
+      replyText: `Extracted your ${pastedMatch.platformName} link${titleNote} and pinned ${top.name} in ${top.neighborhood} (${top.matchScore}% match, open until ${top.openUntil}). I cross-checked ${sourceNames || 'Google Maps'} so you can see signature dishes (${top.specialties.slice(0, 2).join(' & ')}), and ${second ? `${second.name} nearby as an easy second stop.` : 'directions right on the map.'}`,
       suggestedTitle: `${pastedMatch.platformName} Pin: ${top.name}`,
     };
   }
@@ -1002,66 +1138,56 @@ function buildInstantReply(
       ? ` around ${midpoint.label} (~${midpoint.walkMins} min stroll each)`
       : '';
     return {
-      replyText: `Blended ${aName}'s craving (${cravingMixer.personACraving || 'something cozy'}) with ${bName}'s (${cravingMixer.personBCraving || 'something delicious'})${midNote}. ${top.name} leads with ${top.matchScore}% consensus across ${appCount} connected ${appCount === 1 ? 'app' : 'apps'} — famous for ${top.specialties[0]} and ${top.specialties[1]}.${second ? ` ${second.name} is a close runner-up just a few minutes away.` : ''}`,
+      replyText: `Blended ${aName}'s craving (${cravingMixer.personACraving || 'something cozy'}) with ${bName}'s (${cravingMixer.personBCraving || 'something delicious'})${midNote}. ${top.name} (${top.address}) leads at ${top.matchScore}% across ${appCount} connected ${appCount === 1 ? 'app' : 'apps'} for ${top.specialties[0]}.${second ? ` ${second.name} (${second.walkMins} min walk) is a strong backup nearby.` : ''}`,
       suggestedTitle: `${cravingMixer.personACraving.slice(0, 14) || 'You'} + ${cravingMixer.personBCraving.slice(0, 14) || 'Me'} Mix`,
     };
   }
 
-  if (mode === 'compromise') {
+  if (mode === 'refresh') {
+    const names = places.map((p) => `${p.name} (${p.neighborhood})`).join(', ');
     return {
-      replyText: `Found the ultimate compromise in ${areaContext} for both cravings: ${top.name} (${top.matchScore}% match across ${appCount} apps) pairs ${top.specialties[0]} with ${top.specialties[1]} in a candlelit space.${second ? ` If you want classic handmade ribbons instead, ${second.name} is right nearby.` : ''}`,
-      suggestedTitle: `${areaContext} Compromise Date`,
+      replyText: `Swapped in a completely fresh lineup around ${areaContext}: ${names}. ${top.name} stands out for ${top.specialties[0]} (open until ${top.openUntil}, ${top.priceLevel})${second ? `, while ${second.name} offers ${second.specialties[0]} just ${second.walkMins} mins away.` : '.'}`,
+      suggestedTitle: `Fresh Picks · ${areaContext}`,
     };
   }
 
   if (mode === 'surprise') {
     return {
-      replyText: `Spun a curated surprise date in ${areaContext} across ${sourceNames || 'your connected apps'}: start at ${top.name} (${top.rating} stars, ${top.neighborhood}) for ${top.specialties[0]}${second ? `, then stroll over to ${second.name} for ${second.specialties[0]}.` : '.'} Every spot is verified open and mapped nearby.`,
-      suggestedTitle: `Surprise Date: ${top.name}`,
+      replyText: `Spun a fresh date pairing around ${areaContext}: begin at ${top.name} (${top.neighborhood}, ${top.priceLevel}) for ${top.specialties[0]}${second ? `, then wander ${second.walkMins} minutes over to ${second.name} for ${second.specialties[0]}.` : '.'}${third ? ` ${third.name} is also pinned on the map as a third option.` : ''}`,
+      suggestedTitle: `Surprise: ${top.name}`,
     };
   }
 
-  if (mode === 'ramen') {
-    const queuePhrase =
-      top.city.toLowerCase() === 'tokyo'
-        ? 'without long Shibuya lines'
-        : 'without long weekend queues';
+  if (mode === 'compromise') {
     return {
-      replyText: `Scanned ${sourceNames || 'Google Maps'} around ${areaContext} for cozy, unhurried bowls: ${top.name} (${top.priceLevel}, ${top.rating} stars) stands out for ${top.specialties[0]} ${queuePhrase}.${second ? ` For a late-evening alternative nearby, ${second.name} stays open until ${second.openUntil}.` : ''}`,
-      suggestedTitle: `Cozy Bowls · ${areaContext}`,
+      replyText: `Found a balanced compromise in ${areaContext} for split cravings: ${top.name} (${top.address}, ${top.matchScore}% match) brings together ${top.specialties[0]} and ${top.specialties[1]}.${second ? ` If you lean classic instead, ${second.name} is pinned ${second.walkMins} minutes away.` : ''}`,
+      suggestedTitle: `${areaContext} Compromise Date`,
     };
   }
 
-  if (mode === 'matcha') {
+  if (cravingKeyword) {
+    const labelCap =
+      cravingKeyword.charAt(0).toUpperCase() + cravingKeyword.slice(1);
+    if (styleVariant === 0) {
+      return {
+        replyText: `Found real ${cravingKeyword} spots near ${areaContext}: ${top.name} (${top.address}, ${top.priceLevel}, open until ${top.openUntil}) leads for ${top.specialties[0]}.${second ? ` ${second.name} (${second.neighborhood}) and ${third ? third.name : 'nearby options'} are also pinned on the map so you can compare.` : ''}`,
+        suggestedTitle: `${labelCap} · ${areaContext}`,
+      };
+    }
+    if (styleVariant === 1) {
+      return {
+        replyText: `Mapped top ${cravingKeyword} picks around ${areaContext} across ${appCount} apps: start with ${top.name} (${top.walkMins} min walk, ${top.rating} stars) for ${top.specialties[0]}.${second ? ` For a slightly different vibe nearby, check out ${second.name} in ${second.neighborhood}.` : ''}`,
+        suggestedTitle: `${labelCap} in ${areaContext}`,
+      };
+    }
     return {
-      replyText: `Cross-referenced ${sourceNames || 'your apps'} around ${areaContext} for aesthetic matcha and patisserie spots: ${top.name} (${top.matchScore}% consensus) is top-saved for ${top.specialties[0]} and ${top.specialties[1]}.${second ? ` ${second.name} is also pinned nearby if you want a sweet two-stop walk.` : ''}`,
-      suggestedTitle: `Matcha & Pastry · ${areaContext}`,
-    };
-  }
-
-  if (mode === 'rooftop') {
-    return {
-      replyText: `For a romantic evening around ${areaContext} with warm lighting and quiet conversation, ${top.name} (${top.neighborhood}, ${top.rating} stars) leads across ${appCount} apps for ${top.specialties[0]} and ${top.specialties[1]}.${second ? ` ${second.name} is pinned nearby if you prefer an intimate candlelit dining room.` : ''}`,
-      suggestedTitle: `Romantic Evening · ${areaContext}`,
-    };
-  }
-
-  if (mode === 'brunch') {
-    return {
-      replyText: `Sun-drenched brunch picks around ${areaContext} verified across ${sourceNames || 'your apps'}: ${top.name} (${top.matchScore}% match) is loved for ${top.specialties[0]} in a bright, relaxed room.${second ? ` Save room for ${second.name} right around the corner.` : ''}`,
-      suggestedTitle: `Sunny Brunch · ${areaContext}`,
-    };
-  }
-
-  if (mode === 'late') {
-    return {
-      replyText: `Verified live late-night kitchens around ${areaContext}: ${top.name} stays open until ${top.openUntil} serving ${top.specialties[0]} with a calm atmosphere.${second ? ` ${second.name} (open until ${second.openUntil}) is also pinned nearby.` : ''}`,
-      suggestedTitle: `Late-Night · ${areaContext}`,
+      replyText: `Here is a tailored ${cravingKeyword} shortlist in ${areaContext}: ${top.name} (${top.matchScore}% match, ${top.neighborhood}) pairs ${top.specialties[0]} with a relaxed setting.${second ? ` ${second.name} (open until ${second.openUntil}) is also pinned nearby.` : ''}`,
+      suggestedTitle: `${areaContext} ${labelCap}`,
     };
   }
 
   return {
-    replyText: `Cross-referenced ${sourceNames || 'your connected apps'} around ${areaContext} and pinned ${places.length} high-consensus spots. ${top.name} (${top.matchScore}% match in ${top.neighborhood}) is the top pick for ${top.specialties[0]}${second ? `, followed closely by ${second.name}.` : '.'}`,
+    replyText: `Mapped ${places.length} live venues around ${areaContext}: ${top.name} (${top.address}, ${top.matchScore}% match) leads for ${top.specialties[0]}${second ? `, followed by ${second.name} (${second.neighborhood})` : ''}${third ? ` and ${third.name}.` : '.'}`,
     suggestedTitle: `${areaContext} Date Picks`,
   };
 }
@@ -1149,7 +1275,7 @@ function buildSystemInstruction(
     '    }',
     '  ]',
     '}',
-    'Provide 2 to 3 real places with accurate latitude and longitude.',
+    'Provide 2 to 3 real places with accurate latitude and longitude matching the requested city.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -1161,11 +1287,17 @@ function buildUserPrompt(
   pastedMatch?: PastedUrlMatch | null,
   history?: ChatMessage[],
   activeLocation?: ActiveLocationContext,
+  excludePlaceNames?: string[],
 ): string {
   const lines: string[] = [];
   if (activeLocation) {
     lines.push(
       `Current map location: ${activeLocation.label}, ${activeLocation.city} (${activeLocation.lat}, ${activeLocation.lng})`,
+    );
+  }
+  if (excludePlaceNames && excludePlaceNames.length > 0) {
+    lines.push(
+      `Already suggested earlier (prefer DIFFERENT venues): ${excludePlaceNames.slice(0, 6).join(', ')}`,
     );
   }
   if (history && history.length > 0) {
@@ -1185,7 +1317,7 @@ function buildUserPrompt(
 
   if (pastedMatch) {
     lines.push(
-      `The user pasted this ${pastedMatch.platformName} link to identify and pin: ${pastedMatch.url}`,
+      `The user pasted this ${pastedMatch.platformName} link to identify and pin: ${pastedMatch.url}${pastedMatch.resolvedTitle ? ` (Title: ${pastedMatch.resolvedTitle})` : ''}`,
     );
   }
 
@@ -1203,7 +1335,7 @@ function stripEmojis(text: string): string {
     .trim();
 }
 
-function parseJsonPayload(rawText: string): LlmDiscoveryPayload | null {
+export function parseJsonPayload(rawText: string): LlmDiscoveryPayload | null {
   if (!rawText) return null;
 
   const fenced = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -1219,8 +1351,11 @@ function parseJsonPayload(rawText: string): LlmDiscoveryPayload | null {
   }
 
   for (const candidate of candidates) {
+    const cleaned = candidate
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/,\s*([}\]])/g, '$1');
     try {
-      const parsed = JSON.parse(candidate) as LlmDiscoveryPayload;
+      const parsed = JSON.parse(cleaned) as LlmDiscoveryPayload;
       if (parsed && typeof parsed === 'object') {
         return parsed;
       }
@@ -1239,7 +1374,7 @@ function normalizeCategory(raw?: string): PlaceCategory {
   if (lower.includes('dessert') || lower.includes('parfait') || lower.includes('sweet')) {
     return 'dessert';
   }
-  if (lower.includes('rooftop') || lower.includes('terrace')) return 'rooftop';
+  if (lower.includes('rooftop') || lower.includes('terrace') || lower.includes('bar')) return 'rooftop';
   if (lower.includes('brunch') || lower.includes('pancake') || lower.includes('breakfast')) {
     return 'brunch';
   }
@@ -1252,6 +1387,11 @@ function normalizePriceLevel(raw?: string): '$' | '$$' | '$$$' | '$$$$' {
   return '$$';
 }
 
+interface NormalizedLlmPlaceEntry {
+  place: Place;
+  hadRealCoords: boolean;
+}
+
 function normalizeLlmPlaces(
   rawPlaces: LlmPlacePayload[] | undefined,
   enabledSources: SocialSourceKey[],
@@ -1259,7 +1399,7 @@ function normalizeLlmPlaces(
   pastedMatch: PastedUrlMatch | null,
   midpoint?: MidpointInfo,
   activeLocation?: ActiveLocationContext,
-): Place[] {
+): NormalizedLlmPlaceEntry[] {
   if (!Array.isArray(rawPlaces) || rawPlaces.length === 0) return [];
 
   const baseCenter = activeLocation ?? midpoint ?? DEFAULT_MIDPOINT;
@@ -1269,21 +1409,31 @@ function normalizeLlmPlaces(
   const defaultCity = activeLocation?.city || 'Tokyo';
 
   const activeCount = Math.max(1, enabledSources.length);
-  const places: Place[] = [];
+  const entries: NormalizedLlmPlaceEntry[] = [];
 
-  for (let i = 0; i < Math.min(rawPlaces.length, 4); i++) {
+  for (let i = 0; i < Math.min(rawPlaces.length, 4); i += 1) {
     const raw = rawPlaces[i];
     if (!raw || typeof raw.name !== 'string' || !raw.name.trim()) continue;
 
     const category = normalizeCategory(raw.category);
-    const lat =
-      typeof raw.lat === 'number' && Number.isFinite(raw.lat) && Math.abs(raw.lat) <= 90
-        ? raw.lat
-        : baseCenter.lat + (i - 1) * 0.0022;
-    const lng =
-      typeof raw.lng === 'number' && Number.isFinite(raw.lng) && Math.abs(raw.lng) <= 180
-        ? raw.lng
-        : baseCenter.lng + (i - 1) * 0.0025;
+    const hasLat =
+      typeof raw.lat === 'number' &&
+      Number.isFinite(raw.lat) &&
+      Math.abs(raw.lat) <= 90 &&
+      raw.lat !== 0;
+    const hasLng =
+      typeof raw.lng === 'number' &&
+      Number.isFinite(raw.lng) &&
+      Math.abs(raw.lng) <= 180 &&
+      raw.lng !== 0;
+    const hadRealCoords = hasLat && hasLng;
+
+    const lat = hadRealCoords
+      ? (raw.lat as number)
+      : baseCenter.lat + (i - 1) * 0.0022;
+    const lng = hadRealCoords
+      ? (raw.lng as number)
+      : baseCenter.lng + (i - 1) * 0.0025;
 
     const name = stripEmojis(raw.name);
     const idSlug = name
@@ -1325,7 +1475,7 @@ function normalizeLlmPlaces(
         url: isPasted
           ? pastedMatch.url
           : source === 'maps'
-            ? `https://maps.google.com/?q=${lat},${lng}`
+            ? `https://maps.google.com/?q=${encodeURIComponent(name)}+${lat},${lng}`
             : groundingHit?.uri,
       };
     }
@@ -1342,40 +1492,92 @@ function normalizeLlmPlaces(
     const neighborhood = stripEmojis(raw.neighborhood || defaultNeighborhood);
     const city = stripEmojis(raw.city || defaultCity);
 
-    places.push({
-      id,
-      name,
-      neighborhood,
-      city,
-      address: stripEmojis(raw.address || `${neighborhood}, ${city}`),
-      lat,
-      lng,
-      rating,
-      reviewCount,
-      priceLevel: normalizePriceLevel(raw.priceLevel),
-      walkMins,
-      openUntil: stripEmojis(raw.openUntil || '22:30'),
-      category,
-      image: CATEGORY_IMAGE_MAP[category] || '/images/foods/bistro.jpg',
-      quote: stripEmojis(
-        raw.quote ||
-          `Hand-picked ${category} spot loved for cozy tables and memorable dishes.`,
-      ),
-      specialties:
-        Array.isArray(raw.specialties) && raw.specialties.length > 0
-          ? raw.specialties.slice(0, 3).map((s) => stripEmojis(String(s)))
-          : ['Chef Signature Plate', 'House Pairing', 'Seasonal Dessert'],
-      vibeTags:
-        Array.isArray(raw.vibeTags) && raw.vibeTags.length > 0
-          ? raw.vibeTags.slice(0, 4).map((t) => stripEmojis(String(t)))
-          : ['Cozy seating', 'Date friendly', 'High consensus'],
-      matchScore,
-      consensusCount: Math.min(activeCount, Math.max(1, activeCount - (i > 1 ? 1 : 0))),
-      socialProofs,
+    entries.push({
+      hadRealCoords,
+      place: {
+        id,
+        name,
+        neighborhood,
+        city,
+        address: stripEmojis(raw.address || `${neighborhood}, ${city}`),
+        lat,
+        lng,
+        rating,
+        reviewCount,
+        priceLevel: normalizePriceLevel(raw.priceLevel),
+        walkMins,
+        openUntil: stripEmojis(raw.openUntil || '22:30'),
+        category,
+        image: CATEGORY_IMAGE_MAP[category] || '/images/foods/bistro.jpg',
+        quote: stripEmojis(
+          raw.quote ||
+            `Hand-picked ${category} spot loved for cozy tables and memorable dishes.`,
+        ),
+        specialties:
+          Array.isArray(raw.specialties) && raw.specialties.length > 0
+            ? raw.specialties.slice(0, 3).map((s) => stripEmojis(String(s)))
+            : ['Chef Signature Plate', 'House Pairing', 'Seasonal Dessert'],
+        vibeTags:
+          Array.isArray(raw.vibeTags) && raw.vibeTags.length > 0
+            ? raw.vibeTags.slice(0, 4).map((t) => stripEmojis(String(t)))
+            : ['Cozy seating', 'Date friendly', 'High consensus'],
+        matchScore,
+        consensusCount: Math.min(activeCount, Math.max(1, activeCount - (i > 1 ? 1 : 0))),
+        socialProofs,
+      },
     });
   }
 
-  return places;
+  return entries;
+}
+
+async function geocodeLlmPlacesIfNeeded(
+  entries: NormalizedLlmPlaceEntry[],
+  activeLocation?: ActiveLocationContext,
+  midpoint?: MidpointInfo,
+): Promise<Place[]> {
+  if (entries.length === 0) return [];
+  const anchor = activeLocation ?? midpoint;
+
+  return Promise.all(
+    entries.map(async ({ place, hadRealCoords }) => {
+      const tooFar =
+        Boolean(anchor) &&
+        haversineDistanceKm(anchor!, { lat: place.lat, lng: place.lng }) > 35;
+
+      if (!hadRealCoords || tooFar) {
+        const searchArea = activeLocation?.city || place.city || '';
+        const geo = await geocodeLocation(
+          `${place.name} ${searchArea}`.trim(),
+          anchor,
+        );
+        if (geo && geo.source !== 'fallback') {
+          const walkMins = anchor
+            ? Math.min(
+                35,
+                estimateWalkMins(
+                  haversineDistanceKm(anchor, { lat: geo.lat, lng: geo.lng }),
+                ),
+              )
+            : place.walkMins;
+          return {
+            ...place,
+            lat: geo.lat,
+            lng: geo.lng,
+            walkMins,
+            socialProofs: {
+              ...place.socialProofs,
+              maps: {
+                ...place.socialProofs.maps,
+                url: `https://maps.google.com/?q=${encodeURIComponent(place.name)}+${geo.lat},${geo.lng}`,
+              },
+            },
+          };
+        }
+      }
+      return place;
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1393,13 +1595,12 @@ async function callGeminiWithGrounding(
   model: string,
   systemInstruction: string,
   userPrompt: string,
+  timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model || 'gemini-2.5-flash')}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  const buildBody = (withTools: boolean) =>
+    JSON.stringify({
       systemInstruction: {
         parts: [{ text: systemInstruction }],
       },
@@ -1409,17 +1610,31 @@ async function callGeminiWithGrounding(
           parts: [{ text: userPrompt }],
         },
       ],
-      tools: [{ google_search: {} }],
+      ...(withTools ? { tools: [{ google_search: {} }] } : {}),
       generationConfig: {
         temperature: 0.4,
       },
-    }),
+    });
+
+  let response = await fetchWithTimeout(endpoint, timeoutMs, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: buildBody(true),
   });
+
+  // Some Gemini keys/models reject google_search tool with HTTP 400 — retry once cleanly without tools
+  if (response.status === 400) {
+    response = await fetchWithTimeout(endpoint, timeoutMs, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: buildBody(false),
+    });
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     throw new Error(
-      `Gemini API error (${response.status})${errText ? `: ${errText.slice(0, 160)}` : ''}`,
+      formatProviderHttpError('Gemini', response.status, errText),
     );
   }
 
@@ -1450,10 +1665,14 @@ async function callGeminiWithGrounding(
   for (const chunk of candidate?.groundingMetadata?.groundingChunks ?? []) {
     const uri = chunk.web?.uri;
     if (uri && typeof uri === 'string') {
-      groundingChunks.push({
-        title: chunk.web?.title || new URL(uri).hostname,
-        uri,
-      });
+      try {
+        groundingChunks.push({
+          title: chunk.web?.title || new URL(uri).hostname,
+          uri,
+        });
+      } catch {
+        // Skip invalid URL
+      }
     }
   }
 
@@ -1462,13 +1681,15 @@ async function callGeminiWithGrounding(
 
 async function callOpenAiCompatible(
   url: string,
+  providerName: string,
   apiKey: string,
   model: string,
   systemInstruction: string,
   userPrompt: string,
   extraHeaders?: Record<string, string>,
+  timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
-  const response = await fetch(url, {
+  const response = await fetchWithTimeout(url, timeoutMs, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1488,7 +1709,7 @@ async function callOpenAiCompatible(
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     throw new Error(
-      `Provider request failed (${response.status})${errText ? `: ${errText.slice(0, 160)}` : ''}`,
+      formatProviderHttpError(providerName, response.status, errText),
     );
   }
 
@@ -1505,6 +1726,7 @@ async function callAnthropic(
   model: string,
   systemInstruction: string,
   userPrompt: string,
+  timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
   const payload = JSON.stringify({
     model: model || 'claude-3-5-sonnet-latest',
@@ -1521,16 +1743,19 @@ async function callAnthropic(
 
   let response: Response | null = null;
 
-  // Prefer stateless same-origin Cloudflare Pages proxy when deployed
   if (typeof window !== 'undefined') {
     try {
-      const proxyRes = await fetch('/api/ai-proxy', {
+      const proxyRes = await fetchWithTimeout('/api/ai-proxy', timeoutMs, {
         method: 'POST',
         headers,
         body: payload,
       });
       const contentType = proxyRes.headers.get('Content-Type') || '';
-      if (proxyRes.status !== 404 && proxyRes.status !== 405 && contentType.includes('application/json')) {
+      if (
+        proxyRes.status !== 404 &&
+        proxyRes.status !== 405 &&
+        contentType.includes('application/json')
+      ) {
         response = proxyRes;
       }
     } catch {
@@ -1539,20 +1764,24 @@ async function callAnthropic(
   }
 
   if (!response) {
-    response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        ...headers,
-        'anthropic-dangerous-direct-browser-access': 'true',
+    response = await fetchWithTimeout(
+      'https://api.anthropic.com/v1/messages',
+      timeoutMs,
+      {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        body: payload,
       },
-      body: payload,
-    });
+    );
   }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     throw new Error(
-      `Anthropic API error (${response.status})${errText ? `: ${errText.slice(0, 160)}` : ''}`,
+      formatProviderHttpError('Anthropic', response.status, errText),
     );
   }
 
@@ -1573,9 +1802,10 @@ async function callOllama(
   model: string,
   systemInstruction: string,
   userPrompt: string,
+  timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
   const base = (ollamaUrl || 'http://localhost:11434').replace(/\/+$/, '');
-  const response = await fetch(`${base}/api/chat`, {
+  const response = await fetchWithTimeout(`${base}/api/chat`, timeoutMs, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1591,7 +1821,7 @@ async function callOllama(
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
     throw new Error(
-      `Ollama error (${response.status})${errText ? `: ${errText.slice(0, 160)}` : ''}`,
+      formatProviderHttpError('Ollama', response.status, errText),
     );
   }
 
@@ -1600,6 +1830,177 @@ async function callOllama(
   };
   const rawText = data.message?.content?.trim() ?? '';
   return { rawText, webSearchQueries: [], groundingChunks: [] };
+}
+
+function formatProviderHttpError(
+  providerName: string,
+  status: number,
+  rawBody: string,
+): string {
+  if (status === 401 || status === 403) {
+    return `${providerName} rejected your API key (${status}). Double-check the key in Settings.`;
+  }
+  if (status === 429) {
+    return `${providerName} rate limit or quota reached (429). Wait a moment or try another model/provider in Settings.`;
+  }
+  if (status === 404) {
+    return `${providerName} model was not found (404). Pick a supported model in Settings.`;
+  }
+  let detail = '';
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      error?: { message?: string } | string;
+      message?: string;
+    };
+    const msg =
+      typeof parsed.error === 'string'
+        ? parsed.error
+        : parsed.error?.message || parsed.message || '';
+    if (msg) detail = `: ${stripEmojis(msg).slice(0, 140)}`;
+  } catch {
+    if (rawBody.trim()) detail = `: ${stripEmojis(rawBody).slice(0, 110)}`;
+  }
+  return `${providerName} request failed (${status})${detail}`;
+}
+
+/**
+ * Verifies a provider key/endpoint live using a minimal low-token ping so Settings
+ * can show immediate latency and diagnostic feedback without throwing uncaught errors.
+ */
+export async function testProviderConnection(
+  provider: AiProviderKey,
+  settings: AppSettings,
+): Promise<{ ok: boolean; message: string; latencyMs: number }> {
+  const startedAt = Date.now();
+  const meta = PROVIDER_META[provider] || PROVIDER_META.demo;
+
+  if (provider === 'demo') {
+    return {
+      ok: true,
+      message: 'Live Map Search is active (free OpenStreetMap + Photon, $0)',
+      latencyMs: 1,
+    };
+  }
+
+  if (!isProviderConfigured(provider, settings)) {
+    return {
+      ok: false,
+      message:
+        provider === 'ollama'
+          ? 'Enter your local Ollama URL (e.g. http://localhost:11434) first.'
+          : `Paste your ${meta.shortLabel} API key first to test the connection.`,
+      latencyMs: 0,
+    };
+  }
+
+  const model = settings.providerModels[provider] || meta.defaultModel;
+  const apiKey = settings.providerKeys[provider] || '';
+
+  try {
+    if (provider === 'gemini') {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+      const res = await fetchWithTimeout(endpoint, 12000, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: 'Reply with OK.' }] }],
+          generationConfig: { maxOutputTokens: 12, temperature: 0 },
+        }),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        return {
+          ok: false,
+          message: formatProviderHttpError('Gemini', res.status, txt),
+          latencyMs: Date.now() - startedAt,
+        };
+      }
+      return {
+        ok: true,
+        message: `Verified (${model})`,
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    if (provider === 'openrouter' || provider === 'openai') {
+      const isOR = provider === 'openrouter';
+      const url = isOR
+        ? 'https://openrouter.ai/api/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions';
+      const referer =
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : 'https://you-and-me.pages.dev';
+      const res = await fetchWithTimeout(url, 12000, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey.trim()}`,
+          ...(isOR ? { 'HTTP-Referer': referer, 'X-Title': 'You & Me' } : {}),
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: 12,
+          temperature: 0,
+          messages: [{ role: 'user', content: 'Reply with OK.' }],
+        }),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        return {
+          ok: false,
+          message: formatProviderHttpError(meta.shortLabel, res.status, txt),
+          latencyMs: Date.now() - startedAt,
+        };
+      }
+      return {
+        ok: true,
+        message: `Verified (${model})`,
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    if (provider === 'anthropic') {
+      await callAnthropic(apiKey, model, 'Reply only with OK.', 'Ping', 12000);
+      return {
+        ok: true,
+        message: `Verified (${model})`,
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+
+    // Ollama
+    const base = (settings.ollamaUrl || 'http://localhost:11434').replace(/\/+$/, '');
+    const res = await fetchWithTimeout(`${base}/api/tags`, 8000, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      return {
+        ok: false,
+        message: formatProviderHttpError('Ollama', res.status, txt),
+        latencyMs: Date.now() - startedAt,
+      };
+    }
+    return {
+      ok: true,
+      message: `Connected to Ollama (${model})`,
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const msg = isAbort
+      ? `${meta.shortLabel} timed out. Check your network or endpoint.`
+      : err instanceof Error
+        ? err.message
+        : `Could not reach ${meta.shortLabel}.`;
+    return {
+      ok: false,
+      message: msg.slice(0, 160),
+      latencyMs: Date.now() - startedAt,
+    };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1618,7 +2019,7 @@ function isPoolNearLocation(
 }
 
 /**
- * Executes a dining discovery query using the active provider (Smart Instant Mode,
+ * Executes a dining discovery query using the active provider (Live Map Search,
  * Google Gemini with Search Grounding, OpenRouter, OpenAI, Anthropic, or Local Ollama)
  * while streaming live DiscoveryTrace step transitions to `onTraceUpdate`.
  */
@@ -1635,13 +2036,16 @@ export async function runDiscoveryQuery(
     knownPlaces,
     availablePlaces,
     activeLocation,
+    excludePlaceIds,
     onTraceUpdate,
   } = params;
 
   const enabledSources: SocialSourceKey[] =
     params.enabledSources && params.enabledSources.length > 0
       ? params.enabledSources
-      : (ALL_SOCIAL_SOURCES.filter((s) => settings.enabledSocialApps[s]) as SocialSourceKey[]);
+      : (ALL_SOCIAL_SOURCES.filter(
+          (s) => settings.enabledSocialApps[s],
+        ) as SocialSourceKey[]);
 
   const effectiveSources: SocialSourceKey[] =
     enabledSources.length > 0 ? enabledSources : ['maps'];
@@ -1656,12 +2060,19 @@ export async function runDiscoveryQuery(
   const provider = settings.activeProvider;
   const providerMeta = PROVIDER_META[provider] || PROVIDER_META.demo;
 
+  const cravingKeyword = extractCravingKeyword(prompt, cravingMixer);
+  const isRefreshIntent =
+    /\b(more|other|another|different|else|next|fresh|surprise|spin|random)\b/i.test(
+      prompt,
+    );
+
   let effectiveLocation: ActiveLocationContext | undefined = activeLocation;
   const initialTags = extractParsedTags(
     prompt,
     cravingMixer,
     pastedMatch,
     effectiveLocation?.label,
+    cravingKeyword,
   );
 
   const trace: DiscoveryTrace = {
@@ -1671,6 +2082,7 @@ export async function runDiscoveryQuery(
       pastedMatch,
       providerMeta.shortLabel,
       effectiveLocation?.label,
+      cravingKeyword,
     ),
     durationMs: 0,
     consensusSummary: 'Scanning your connected apps...',
@@ -1681,11 +2093,15 @@ export async function runDiscoveryQuery(
 
   // 0. If a social/maps link was pasted, attempt live metadata resolution via /api/resolve-link (2.5s timeout)
   if (pastedMatch) {
-    const resolvedMeta = await resolveLinkViaCloudflareFunction(pastedMatch.url, 2500);
+    const resolvedMeta = await resolveLinkViaCloudflareFunction(
+      pastedMatch.url,
+      2500,
+    );
     if (resolvedMeta) {
       if (resolvedMeta.title) {
         pastedMatch.resolvedTitle = resolvedMeta.title;
-        pastedMatch.slugHint = `${pastedMatch.slugHint} ${resolvedMeta.title} ${resolvedMeta.description}`.trim();
+        pastedMatch.slugHint =
+          `${pastedMatch.slugHint} ${resolvedMeta.title} ${resolvedMeta.description}`.trim();
       }
       if (resolvedMeta.description) {
         pastedMatch.resolvedDescription = resolvedMeta.description;
@@ -1699,11 +2115,11 @@ export async function runDiscoveryQuery(
   // 1. Check if the user typed an explicit `"in <city/area>"` inside their prompt
   let resolvedLocation: ActiveLocationContext | undefined;
   let placePool: Place[] =
-    (availablePlaces && availablePlaces.length > 0
+    availablePlaces && availablePlaces.length > 0
       ? availablePlaces
       : knownPlaces && knownPlaces.length > 0
         ? knownPlaces
-        : SEED_PLACES);
+        : SEED_PLACES;
 
   const explicitAreaCandidate = extractExplicitLocationFromPrompt(prompt);
   if (explicitAreaCandidate) {
@@ -1723,6 +2139,7 @@ export async function runDiscoveryQuery(
         geo.lat,
         geo.lng,
         geo.label,
+        cravingKeyword || undefined,
       );
       if (nearby.length > 0) {
         placePool = nearby;
@@ -1732,10 +2149,10 @@ export async function runDiscoveryQuery(
         cravingMixer,
         pastedMatch,
         geo.label,
+        cravingKeyword,
       );
     }
   } else if (effectiveLocation) {
-    // Ensure our place pool actually covers the user's active detected/searched location
     if (isPoolNearLocation(availablePlaces, effectiveLocation)) {
       placePool = availablePlaces!;
     } else if (isPoolNearLocation(knownPlaces, effectiveLocation)) {
@@ -1745,6 +2162,7 @@ export async function runDiscoveryQuery(
         effectiveLocation.lat,
         effectiveLocation.lng,
         effectiveLocation.label,
+        cravingKeyword || undefined,
       );
       if (nearby.length > 0) {
         placePool = nearby;
@@ -1752,7 +2170,59 @@ export async function runDiscoveryQuery(
     }
   }
 
-  // 2. Resolve couple midpoint if locations were provided in Craving Mixer or area changed
+  // Track recent recommendations per city so consecutive queries avoid repeating the exact same 3 spots
+  const areaKey = effectiveLocation
+    ? `${effectiveLocation.lat.toFixed(2)},${effectiveLocation.lng.toFixed(2)}`
+    : 'default';
+  if (areaKey !== recentAreaKey) {
+    recentAreaKey = areaKey;
+    recentRecommendedIds = [];
+  }
+
+  const excludedSet = new Set<string>(excludePlaceIds ?? []);
+  if (isRefreshIntent) {
+    for (const id of recentRecommendedIds) {
+      excludedSet.add(id);
+    }
+  }
+
+  // 2. For Live Map Search (`demo`), run craving-aware live OSM search around activeLocation
+  //    whenever the user specifies a craving or asks for something different/more!
+  const isRealProvider = provider !== 'demo';
+  const hasCredentials = isProviderConfigured(provider, settings);
+
+  if (!isRealProvider) {
+    const searchCenter = effectiveLocation ?? {
+      label: 'Nakameguro',
+      city: 'Tokyo',
+      lat: DEFAULT_MIDPOINT.lat,
+      lng: DEFAULT_MIDPOINT.lng,
+    };
+    const nonExcludedCount = placePool.filter((p) => !excludedSet.has(p.id)).length;
+    const isFarFromSeed =
+      haversineDistanceKm(searchCenter, DEFAULT_MIDPOINT) > 3.5;
+
+    if (cravingKeyword || (isRefreshIntent && nonExcludedCount < 3) || isFarFromSeed) {
+      const fetchCraving =
+        cravingKeyword ||
+        (isRefreshIntent
+          ? VARIATION_EXPLORE_CYCLE[surpriseCursor % VARIATION_EXPLORE_CYCLE.length]
+          : '');
+      if (fetchCraving) {
+        const liveMatches = await fetchNearbyDiningPlaces(
+          searchCenter.lat,
+          searchCenter.lng,
+          searchCenter.label,
+          fetchCraving,
+        );
+        if (liveMatches.length > 0) {
+          placePool = mergeUniquePlaces(liveMatches, placePool);
+        }
+      }
+    }
+  }
+
+  // 3. Resolve couple midpoint if locations were provided in Craving Mixer or area changed
   let midpoint: MidpointInfo | undefined;
   if (
     cravingMixer &&
@@ -1782,7 +2252,7 @@ export async function runDiscoveryQuery(
   }
 
   // Complete parser step
-  await sleep(160);
+  await sleep(140);
   const parserStep = trace.steps[0];
   parserStep.status = 'done';
   parserStep.detail = resolvedLocation
@@ -1794,11 +2264,32 @@ export async function runDiscoveryQuery(
   trace.durationMs = Date.now() - startedAt;
   emitTrace(trace, onTraceUpdate);
 
-  const isRealProvider = provider !== 'demo';
-  const hasCredentials = isProviderConfigured(provider, settings);
+  // --- UNCONFIGURED REAL AI PROVIDER (CLEAR ACTIONABLE ERROR, NEVER FAKE SPOTS) ---
+  if (isRealProvider && !hasCredentials) {
+    const consensusStep = trace.steps[trace.steps.length - 1];
+    consensusStep.status = 'done';
+    consensusStep.headline = `${providerMeta.shortLabel} key needed`;
+    consensusStep.detail = `Open Settings -> Your Own AI Provider to add your ${providerMeta.shortLabel} key or switch to Live Map Search.`;
+    consensusStep.countLabel = 'Action needed';
+    trace.durationMs = Date.now() - startedAt;
+    trace.consensusSummary = `${providerMeta.label} is selected but not configured yet.`;
+    emitTrace(trace, onTraceUpdate);
+
+    return {
+      replyText: `${providerMeta.label} is selected, but no API key is saved yet. Open AI Settings to paste your ${providerMeta.shortLabel} key (or switch back to free Live Map Search).`,
+      places: [],
+      trace: cloneTrace(trace),
+      midpoint,
+      resolvedLocation,
+      isError: true,
+    };
+  }
 
   // --- REAL BYOK / LOCAL PROVIDER PATH ---
   if (isRealProvider && hasCredentials) {
+    const excludeNames = placePool
+      .filter((p) => excludedSet.has(p.id))
+      .map((p) => p.name);
     const systemInstruction = buildSystemInstruction(
       effectiveSources,
       settings,
@@ -1810,6 +2301,7 @@ export async function runDiscoveryQuery(
       pastedMatch,
       history,
       effectiveLocation,
+      excludeNames,
     );
     const model = settings.providerModels[provider] || providerMeta.defaultModel;
     const apiKey = settings.providerKeys[provider] || '';
@@ -1834,9 +2326,10 @@ export async function runDiscoveryQuery(
         const referer =
           typeof window !== 'undefined'
             ? window.location.origin
-            : 'https://youandme.app';
+            : 'https://you-and-me.pages.dev';
         providerResult = await callOpenAiCompatible(
           'https://openrouter.ai/api/v1/chat/completions',
+          'OpenRouter',
           apiKey,
           model,
           systemInstruction,
@@ -1849,6 +2342,7 @@ export async function runDiscoveryQuery(
       } else if (provider === 'openai') {
         providerResult = await callOpenAiCompatible(
           'https://api.openai.com/v1/chat/completions',
+          'OpenAI',
           apiKey,
           model,
           systemInstruction,
@@ -1871,7 +2365,7 @@ export async function runDiscoveryQuery(
       }
 
       const parsed = parseJsonPayload(providerResult.rawText);
-      const livePlaces = normalizeLlmPlaces(
+      const rawNormalized = normalizeLlmPlaces(
         parsed?.places,
         effectiveSources,
         providerResult.groundingChunks,
@@ -1880,18 +2374,12 @@ export async function runDiscoveryQuery(
         effectiveLocation,
       );
 
-      const fallbackRanked = rankPlacesForQuery(
-        placePool,
-        prompt,
-        effectiveSources,
-        cravingMixer,
-        pastedMatch,
-        midpoint,
+      // Geocode any LLM places whose coordinates were missing or >35 km away from active city
+      const finalPlaces = await geocodeLlmPlacesIfNeeded(
+        rawNormalized,
         effectiveLocation,
+        midpoint,
       );
-
-      const finalPlaces =
-        livePlaces.length > 0 ? livePlaces : fallbackRanked.ranked;
 
       if (parsed?.parsedTags && parsed.parsedTags.length > 0) {
         trace.parsedTags = parsed.parsedTags
@@ -1904,36 +2392,45 @@ export async function runDiscoveryQuery(
         (s) => s.source !== 'parser' && s.source !== 'consensus',
       );
 
-      for (let idx = 0; idx < sourceSteps.length; idx++) {
+      for (let idx = 0; idx < sourceSteps.length; idx += 1) {
         const step = sourceSteps[idx];
         step.status = 'scanning';
         step.countLabel = 'Scanning';
         emitTrace(trace, onTraceUpdate);
-        await sleep(140);
+        await sleep(120);
 
         const chunk = providerResult.groundingChunks[idx];
-        const query = providerResult.webSearchQueries[idx];
+        const queryStr = providerResult.webSearchQueries[idx];
         const sourceKey = step.source as SocialSourceKey;
-        const baseDetail = buildStepCompletionDetail(
-          sourceKey,
-          finalPlaces[0],
-          finalPlaces,
-          pastedMatch,
-        );
+        const baseDetail =
+          finalPlaces.length > 0
+            ? buildStepCompletionDetail(
+                sourceKey,
+                finalPlaces[0],
+                finalPlaces,
+                pastedMatch,
+              )
+            : {
+                headline: `${SOCIAL_SOURCE_META[sourceKey].name} consulted`,
+                detail: `${providerMeta.shortLabel} synthesized recommendations directly.`,
+                countLabel: 'Done',
+                signalCount: 6,
+                url: undefined,
+              };
 
         step.status = 'done';
         if (chunk) {
           step.headline = `${SOCIAL_SOURCE_META[sourceKey].name} grounded via live web`;
-          step.detail = query
-            ? `Searched "${query}" -> matched ${chunk.title}`
+          step.detail = queryStr
+            ? `Searched "${queryStr}" -> matched ${chunk.title}`
             : `Grounded citation: ${chunk.title}`;
           step.countLabel = 'Grounded';
           step.url = chunk.uri;
           signalSum += 12;
         } else {
           step.headline = baseDetail.headline;
-          step.detail = query
-            ? `Search query: "${query}" · ${baseDetail.detail}`
+          step.detail = queryStr
+            ? `Search query: "${queryStr}" · ${baseDetail.detail}`
             : baseDetail.detail;
           step.countLabel = baseDetail.countLabel;
           step.url = baseDetail.url;
@@ -1947,7 +2444,7 @@ export async function runDiscoveryQuery(
       consensusStep.status = 'scanning';
       consensusStep.countLabel = 'Ranking';
       emitTrace(trace, onTraceUpdate);
-      await sleep(140);
+      await sleep(120);
 
       const top = finalPlaces[0];
       const groundedSuffix =
@@ -1955,32 +2452,36 @@ export async function runDiscoveryQuery(
           ? ` with ${providerResult.groundingChunks.length} live web citations`
           : '';
       consensusStep.status = 'done';
-      consensusStep.headline = `${providerMeta.shortLabel} consensus finalized`;
-      consensusStep.detail = `Ranked ${top.name} (${top.matchScore}%) top across ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}${groundedSuffix}`;
-      consensusStep.countLabel = `${top.matchScore}% top`;
+      consensusStep.headline = `${providerMeta.shortLabel} response ready`;
+      consensusStep.detail = top
+        ? `Ranked ${top.name} (${top.matchScore}%) top across ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}${groundedSuffix}`
+        : `Completed live response via ${providerMeta.shortLabel}${groundedSuffix}`;
+      consensusStep.countLabel = top ? `${top.matchScore}% top` : 'Ready';
 
       trace.totalSignals = Math.max(
         signalSum,
         providerResult.groundingChunks.length * 8 + effectiveSources.length * 6,
       );
       trace.durationMs = Date.now() - startedAt;
-      trace.consensusSummary = `${providerMeta.label} cross-referenced ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}${groundedSuffix}; ${top.name} leads at ${top.matchScore}%.`;
+      trace.consensusSummary = top
+        ? `${providerMeta.label} cross-referenced ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}${groundedSuffix}; ${top.name} leads at ${top.matchScore}%.`
+        : `${providerMeta.label} answered directly${groundedSuffix}.`;
       emitTrace(trace, onTraceUpdate);
 
-      const cleanReply = parsed?.replyText
-        ? stripEmojis(parsed.replyText)
-        : stripEmojis(
-            providerResult.rawText.replace(/```[\s\S]*?```/g, '').trim(),
-          ) ||
-          buildInstantReply(
-            finalPlaces,
-            fallbackRanked.mode,
-            effectiveSources,
-            cravingMixer,
-            pastedMatch,
-            midpoint,
-            effectiveLocation,
-          ).replyText;
+      const cleanReply =
+        (parsed?.replyText ? stripEmojis(parsed.replyText) : '') ||
+        stripEmojis(
+          providerResult.rawText.replace(/```[\s\S]*?```/g, '').trim(),
+        ) ||
+        (top
+          ? `Found ${finalPlaces.map((p) => p.name).join(', ')} around ${top.neighborhood}.`
+          : 'Completed your AI request.');
+
+      if (finalPlaces.length > 0) {
+        recentRecommendedIds = Array.from(
+          new Set([...finalPlaces.map((p) => p.id), ...recentRecommendedIds]),
+        ).slice(0, 12);
+      }
 
       return {
         replyText: cleanReply,
@@ -1990,38 +2491,54 @@ export async function runDiscoveryQuery(
         resolvedLocation,
         suggestedTitle: parsed?.suggestedTitle
           ? stripEmojis(parsed.suggestedTitle)
-          : `${top.neighborhood} Date Picks`,
+          : top
+            ? `${top.neighborhood} Date Picks`
+            : 'AI Dining Picks',
       };
     } catch (error) {
-      const errMessage =
-        error instanceof Error ? error.message : 'Unable to reach provider';
-      const fallback = await runInstantTraceSteps(
-        trace,
-        startedAt,
-        placePool,
-        prompt,
-        effectiveSources,
-        cravingMixer,
-        pastedMatch,
-        midpoint,
-        effectiveLocation,
-        resolvedLocation,
-        onTraceUpdate,
-      );
+      // NEVER silently swallow a configured real AI provider error into fake Tokyo spots!
+      const isAbort = error instanceof Error && error.name === 'AbortError';
+      const errMessage = isAbort
+        ? `${providerMeta.label} timed out after 20s. Try again or pick a faster model in Settings.`
+        : error instanceof Error
+          ? error.message
+          : `Unable to reach ${providerMeta.label}.`;
+
+      for (const step of trace.steps) {
+        if (step.status === 'scanning' || step.status === 'pending') {
+          step.status = 'done';
+          step.countLabel = 'Error';
+        }
+      }
+      const consensusStep = trace.steps[trace.steps.length - 1];
+      consensusStep.headline = `${providerMeta.shortLabel} request failed`;
+      consensusStep.detail = errMessage;
+      consensusStep.countLabel = 'Error';
+      trace.durationMs = Date.now() - startedAt;
+      trace.consensusSummary = errMessage;
+      emitTrace(trace, onTraceUpdate);
+
       return {
-        ...fallback,
-        replyText: `Could not complete live ${providerMeta.label} request (${errMessage}). Fell back to Smart Instant Mode: ${fallback.replyText}`,
+        replyText: `${errMessage} Open AI Settings to verify your key/model, or switch to free Live Map Search.`,
+        places: [],
+        trace: cloneTrace(trace),
+        midpoint,
+        resolvedLocation,
+        isError: true,
       };
     }
   }
 
-  // --- SMART INSTANT MODE (or BYOK without key yet) ---
-  const instantResult = await runInstantTraceSteps(
+  // --- LIVE MAP SEARCH (`demo` mode — free OSM + craving-aware ranking) ---
+  const liveSearchResult = await runLiveMapSearchSteps(
     trace,
     startedAt,
     placePool,
     prompt,
     effectiveSources,
+    cravingKeyword,
+    excludedSet,
+    isRefreshIntent,
     cravingMixer,
     pastedMatch,
     midpoint,
@@ -2030,22 +2547,25 @@ export async function runDiscoveryQuery(
     onTraceUpdate,
   );
 
-  if (isRealProvider && !hasCredentials) {
-    return {
-      ...instantResult,
-      replyText: `Add your ${providerMeta.label} key in Settings to use live calls — showing Smart Instant Mode picks meanwhile: ${instantResult.replyText}`,
-    };
-  }
+  recentRecommendedIds = Array.from(
+    new Set([
+      ...liveSearchResult.places.map((p) => p.id),
+      ...recentRecommendedIds,
+    ]),
+  ).slice(0, 12);
 
-  return instantResult;
+  return liveSearchResult;
 }
 
-async function runInstantTraceSteps(
+async function runLiveMapSearchSteps(
   trace: DiscoveryTrace,
   startedAt: number,
   placePool: Place[],
   prompt: string,
   effectiveSources: SocialSourceKey[],
+  cravingKeyword: string,
+  excludedIds: Set<string>,
+  isRefreshIntent: boolean,
   cravingMixer: CravingMixerInput | undefined,
   pastedMatch: PastedUrlMatch | null,
   midpoint: MidpointInfo | undefined,
@@ -2057,6 +2577,9 @@ async function runInstantTraceSteps(
     placePool,
     prompt,
     effectiveSources,
+    cravingKeyword,
+    excludedIds,
+    isRefreshIntent,
     cravingMixer,
     pastedMatch,
     midpoint,
@@ -2076,7 +2599,7 @@ async function runInstantTraceSteps(
     trace.durationMs = Date.now() - startedAt;
     emitTrace(trace, onTraceUpdate);
 
-    await sleep(180);
+    await sleep(140);
 
     const completed = buildStepCompletionDetail(
       step.source as SocialSourceKey,
@@ -2099,7 +2622,7 @@ async function runInstantTraceSteps(
   consensusStep.countLabel = 'Ranking';
   emitTrace(trace, onTraceUpdate);
 
-  await sleep(160);
+  await sleep(130);
 
   const secondPlace = ranked[1];
   consensusStep.status = 'done';
@@ -2111,13 +2634,14 @@ async function runInstantTraceSteps(
 
   trace.totalSignals = totalSignals;
   trace.durationMs = Date.now() - startedAt;
-  trace.consensusSummary = `Cross-referenced ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}; ${ranked.length} spots verified open with ${topPlace.matchScore}% top agreement.`;
+  trace.consensusSummary = `Cross-referenced ${effectiveSources.length} connected ${effectiveSources.length === 1 ? 'app' : 'apps'}; ${ranked.length} spots verified with ${topPlace.matchScore}% top agreement.`;
   emitTrace(trace, onTraceUpdate);
 
   const { replyText, suggestedTitle } = buildInstantReply(
     ranked,
     mode,
     effectiveSources,
+    cravingKeyword,
     cravingMixer,
     pastedMatch,
     midpoint,

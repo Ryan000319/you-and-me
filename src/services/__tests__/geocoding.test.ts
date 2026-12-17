@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   computeMidpoint,
   createMidpointAroundArea,
+  detectEdgeLocation,
   estimateWalkMins,
   geocodeLocation,
   haversineDistanceKm,
@@ -48,7 +49,11 @@ describe('geocoding service', () => {
   });
 
   it('builds a localized midpoint around a searched area', () => {
-    const mid = createMidpointAroundArea(1.286, 103.8327, 'Tiong Bahru, Singapore');
+    const mid = createMidpointAroundArea(
+      1.286,
+      103.8327,
+      'Tiong Bahru, Singapore',
+    );
     expect(mid.label).toBe('Halfway · Tiong Bahru');
     expect(mid.lat).toBeCloseTo(1.286, 2);
     expect(mid.lng).toBeCloseTo(103.8327, 2);
@@ -67,5 +72,10 @@ describe('geocoding service', () => {
     expect(kl).not.toBeNull();
     expect(kl?.city).toBe('Kuala Lumpur');
     expect(kl?.source).toBe('fallback');
+  });
+
+  it('safely returns null from detectEdgeLocation when outside browser window', async () => {
+    const edge = await detectEdgeLocation();
+    expect(edge).toBeNull();
   });
 });

@@ -19,6 +19,7 @@
     "@fontsource/m-plus-rounded-1c": "latest",
     "@fontsource/nunito": "latest",
     "@fontsource/quicksand": "latest",
+    "firebase": "^13.5.1",
     "lucide-react": "latest",
     "maplibre-gl": "latest",
     "react": "^19.0.0",
