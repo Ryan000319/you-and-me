@@ -146,7 +146,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                   {invite.plotTwist && (
                     <div className="mystery-twist-tag">
                       <Sparkles size={13} strokeWidth={2} />
-                      <span>Plot Twist: {invite.plotTwist}</span>
+                      <span>Date Idea: {invite.plotTwist}</span>
                     </div>
                   )}
 
@@ -197,7 +197,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                 </div>
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-tertiary)' }}>
-                    {invite.plotTwist ? 'Plot Twist' : 'Tier'}
+                    {invite.plotTwist ? 'Date Idea' : 'Tier'}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
                     {invite.plotTwist || invite.priceLevel}
@@ -282,7 +282,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
 
       <button type="button" className="btn-soft" onClick={onOpenFullApp}>
         <ArrowLeft size={15} strokeWidth={2} />
-        <span>Open Full You &amp; Me Game Board</span>
+        <span>Explore Date Spots on You &amp; Me</span>
       </button>
     </main>
   );

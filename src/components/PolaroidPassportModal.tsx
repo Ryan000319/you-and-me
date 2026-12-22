@@ -1,27 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
-import {
-  X,
-  Camera,
-  RotateCw,
-  Download,
-  Check,
-  Sparkles,
-  Trophy,
-  Clock,
-  Trash2,
-} from 'lucide-react';
-import { BINGO_BOARD_SQUARES } from '../data/gameDecks';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { X, Camera, Download, Check, Trash2 } from 'lucide-react';
 import {
   buildEsriAerialTileUrl,
   compressImageToWebpDataUrl,
   exportPolaroidCardPng,
 } from '../services/photoVault';
-import type {
-  BingoSquareId,
-  GameDeckKey,
-  PolaroidMemory,
-  ThemeKey,
-} from '../types';
+import type { PolaroidMemory, ThemeKey } from '../types';
 
 export interface PolaroidDraftSeed {
   id?: string;
@@ -30,18 +14,13 @@ export interface PolaroidDraftSeed {
   city: string;
   lat: number;
   lng: number;
-  deck?: GameDeckKey;
-  plotTwist?: string;
   walkMinsYou?: number;
   walkMinsPartner?: number;
-  suggestedBingoTags?: BingoSquareId[];
   existingMemory?: PolaroidMemory;
 }
 
 interface PolaroidPassportModalProps {
   seed: PolaroidDraftSeed;
-  existingMemories: PolaroidMemory[];
-  partnerName: string;
   theme: ThemeKey;
   onSaveMemory: (memory: PolaroidMemory) => Promise<void>;
   onDeleteMemory?: (memoryId: string) => Promise<void>;
@@ -51,24 +30,13 @@ interface PolaroidPassportModalProps {
 
 function todayIso(): string {
   const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function addDaysIso(days: number): string {
-  const d = new Date(Date.now() + days * 86400 * 1000);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
 }
 
 export const PolaroidPassportModal: React.FC<PolaroidPassportModalProps> = ({
   seed,
-  existingMemories,
-  partnerName,
   theme,
   onSaveMemory,
   onDeleteMemory,
@@ -76,28 +44,34 @@ export const PolaroidPassportModal: React.FC<PolaroidPassportModalProps> = ({
   onClose,
 }) => {
   const existing = seed.existingMemory;
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pressedOutsideRef = useRef(false);
 
   const [venueName, setVenueName] = useState(existing?.venueName || seed.venueName);
+  const [note, setNote] = useState(existing?.youNote || '');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(existing?.photoDataUrl);
   const [developing, setDeveloping] = useState(false);
-  const [flipped, setFlipped] = useState(false);
-
-  const [youNote, setYouNote] = useState(
-    existing?.youNote || 'Best corner table and warm conversation.'
-  );
-  const [partnerNote, setPartnerNote] = useState(
-    existing?.partnerNote || 'Already plotting next week’s wax seal.'
-  );
-  const [bingoTags, setBingoTags] = useState<BingoSquareId[]>(
-    existing?.bingoTags || seed.suggestedBingoTags || ['halfway-match']
-  );
-  const [capsuleSealed, setCapsuleSealed] = useState<boolean>(
-    Boolean(existing?.capsuleUnlockDateISO)
-  );
-  const [duelChoice, setDuelChoice] = useState<'tonight' | 'rival' | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+
+  // Open native <dialog> modally (Modern Web Guidance)
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+    const handleClose = () => {
+      dialog.returnValue = '';
+      onClose();
+    };
+    dialog.addEventListener('close', handleClose);
+    return () => {
+      dialog.removeEventListener('close', handleClose);
+      if (dialog.open) dialog.close();
+    };
+  }, [onClose]);
 
   const aerialUrl = useMemo(
     () =>
@@ -106,74 +80,46 @@ export const PolaroidPassportModal: React.FC<PolaroidPassportModalProps> = ({
     [existing?.aerialFallbackUrl, seed.lat, seed.lng]
   );
 
-  // Pick a rival memory for the 1-tap Beli-style Couple Canon Duel
-  const rivalMemory = useMemo(() => {
-    const others = existingMemories.filter((m) => m.id !== existing?.id);
-    if (others.length === 0) return null;
-    return others[0];
-  }, [existingMemories, existing?.id]);
-
-  const computedRankScore = useMemo(() => {
-    if (existing && !duelChoice) return existing.rankScore;
-    if (!rivalMemory) return 94;
-    if (duelChoice === 'tonight') return Math.min(100, rivalMemory.rankScore + 2);
-    if (duelChoice === 'rival') return Math.max(72, rivalMemory.rankScore - 2);
-    return 92;
-  }, [existing, rivalMemory, duelChoice]);
-
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const webp = await compressImageToWebpDataUrl(file, 640, 0.72);
       setPhotoDataUrl(webp);
-      setFlipped(false);
       setDeveloping(true);
-      window.setTimeout(() => setDeveloping(false), 2250);
-      onToast('Photo compressed locally (<50KB WebP) — developing Polaroid.');
+      window.setTimeout(() => setDeveloping(false), 2000);
     } catch {
-      onToast('Could not read image file. Using aerial postcard fallback.');
+      onToast('Could not read that photo. Keeping the map postcard instead.');
     }
   };
 
-  const toggleBingoTag = (id: BingoSquareId) => {
-    setBingoTags((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const buildMemoryObject = (): PolaroidMemory => ({
+  const buildMemory = (): PolaroidMemory => ({
     id: existing?.id || seed.id || `mem-${Date.now()}`,
-    venueName: venueName.trim() || seed.venueName || 'Our Date Night',
+    venueName: venueName.trim() || seed.venueName || 'Date Night',
     neighborhood: existing?.neighborhood || seed.neighborhood,
     city: existing?.city || seed.city,
     lat: existing?.lat ?? seed.lat,
     lng: existing?.lng ?? seed.lng,
     dateISO: existing?.dateISO || todayIso(),
-    deck: existing?.deck || seed.deck,
-    plotTwist: existing?.plotTwist || seed.plotTwist,
     photoDataUrl,
     aerialFallbackUrl: aerialUrl,
-    youNote: youNote.trim() || 'A favorite table together.',
-    partnerNote: partnerNote.trim() || 'Worth repeating soon.',
+    youNote: note.trim() || 'A lovely time together.',
+    partnerNote: existing?.partnerNote || '',
     youName: 'You',
-    partnerName: partnerName || 'Maya',
+    partnerName: 'Partner',
     walkMinsYou: existing?.walkMinsYou ?? seed.walkMinsYou ?? 9,
     walkMinsPartner: existing?.walkMinsPartner ?? seed.walkMinsPartner ?? 10,
-    rankScore: computedRankScore,
-    bingoTags,
-    capsuleUnlockDateISO: capsuleSealed
-      ? existing?.capsuleUnlockDateISO || addDaysIso(90)
-      : undefined,
+    rankScore: existing?.rankScore ?? 95,
+    bingoTags: existing?.bingoTags ?? [],
     createdAt: existing?.createdAt || Date.now(),
   });
 
-  const handleSave = async () => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setSaving(true);
     try {
-      const mem = buildMemoryObject();
-      await onSaveMemory(mem);
-      onClose();
+      await onSaveMemory(buildMemory());
+      dialogRef.current?.close();
     } finally {
       setSaving(false);
     }
@@ -182,21 +128,21 @@ export const PolaroidPassportModal: React.FC<PolaroidPassportModalProps> = ({
   const handleDownloadPng = async () => {
     setExporting(true);
     try {
-      const mem = buildMemoryObject();
+      const mem = buildMemory();
       const blob = await exportPolaroidCardPng(mem, theme);
       if (!blob) {
-        onToast('PNG export is unavailable in this browser.');
+        onToast('Image download is unavailable in this browser.');
         return;
       }
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `you-and-me-polaroid-${mem.dateISO}.png`;
+      a.download = `you-and-me-memory-${mem.dateISO}.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      onToast('Privacy-safe Story Polaroid PNG downloaded (coordinates stripped).');
+      onToast('Polaroid image downloaded.');
     } finally {
       setExporting(false);
     }
@@ -205,157 +151,93 @@ export const PolaroidPassportModal: React.FC<PolaroidPassportModalProps> = ({
   const handleDelete = async () => {
     if (!existing || !onDeleteMemory) return;
     await onDeleteMemory(existing.id);
-    onClose();
+    dialogRef.current?.close();
   };
 
-  const displayPhoto = photoDataUrl || aerialUrl;
+  const isOutsideDialog = (e: React.PointerEvent<HTMLDialogElement>) => {
+    const el = dialogRef.current;
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
 
   return (
-    <div
-      className="modal-scrim"
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      className="native-modal-dialog is-md"
       aria-labelledby="polaroidModalHeading"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      {...({ closedby: 'any' } as Record<string, string>)}
+      onPointerDown={(e) => {
+        pressedOutsideRef.current = isOutsideDialog(e);
+      }}
+      onPointerUp={(e) => {
+        if (pressedOutsideRef.current && isOutsideDialog(e)) {
+          dialogRef.current?.close();
+        }
+        pressedOutsideRef.current = false;
       }}
     >
-      <div className="modal-box is-wide">
+      <form className="native-modal-inner" onSubmit={(e) => void handleSubmit(e)}>
         <div className="modal-head">
           <div>
-            <h2 id="polaroidModalHeading" className="modal-title">
-              {existing ? 'Keepsake Polaroid Stamp' : 'Stamp Tonight’s Polaroid'}
-            </h2>
+            <h1 id="polaroidModalHeading" className="modal-title">
+              {existing ? 'Saved Polaroid Memory' : 'Save Polaroid Memory'}
+            </h1>
             <p className="modal-sub">
-              Snap 1 candid photo (or use the $0 aerial postcard), sign both sides in dual ink, and stamp your 3x3 Couple Bingo.
+              Add a photo and a quick note to pin this memory on your map.
             </p>
           </div>
           <button
             type="button"
             className="icon-close-btn"
-            onClick={onClose}
-            aria-label="Close Polaroid Passport"
+            style={{ width: 40, height: 40 }}
+            onClick={() => dialogRef.current?.close()}
+            aria-label="Close"
           >
-            <X size={16} strokeWidth={1.85} />
+            <X size={18} strokeWidth={1.9} aria-hidden="true" />
           </button>
         </div>
 
         <div className="modal-body">
-          <div className="polaroid-modal-layout">
-            {/* Left: Interactive 3D Flippable Polaroid Preview */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div className="polaroid-flip-scene">
-                <div className={`polaroid-flip-card${flipped ? ' is-flipped' : ''}`}>
-                  {/* FRONT FACE */}
-                  <div className="polaroid-face">
-                    <div className="polaroid-photo-mat">
-                      <img
-                        src={displayPhoto}
-                        alt={venueName}
-                        width={420}
-                        height={315}
-                        className={developing ? 'is-developing' : ''}
-                      />
-                      {!photoDataUrl && (
-                        <span
-                          style={{
-                            position: 'absolute',
-                            top: 8,
-                            left: 8,
-                            padding: '3px 9px',
-                            borderRadius: 999,
-                            background: 'rgba(37, 29, 54, 0.76)',
-                            color: '#FFF7F5',
-                            fontSize: 11.5,
-                            fontWeight: 700,
-                          }}
-                        >
-                          Aerial Postcard Stamp
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="polaroid-caption-row">
-                      <div style={{ minWidth: 0 }}>
-                        <div className="polaroid-hand-title">{venueName}</div>
-                        <div style={{ fontSize: 13, opacity: 0.72 }} className="tabular">
-                          {seed.neighborhood}
-                          {seed.city ? `, ${seed.city}` : ''} · {existing?.dateISO || todayIso()}
-                        </div>
-                      </div>
-                      <div className="wax-seal-badge is-accepted" style={{ width: 46, height: 46 }}>
-                        <img
-                          src="/images/date-seal.png"
-                          alt="Stamped wax seal"
-                          width={46}
-                          height={46}
-                          className="wax-seal-img"
-                        />
-                      </div>
-                    </div>
-
-                    {seed.plotTwist && (
-                      <div className="mystery-twist-tag">
-                        <Sparkles size={12} strokeWidth={2} />
-                        <span>Twist: {seed.plotTwist}</span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* BACK FACE ("Two Perspectives, One Night") */}
-                  <div className="polaroid-face polaroid-face-back">
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span className="mystery-clue-kicker">Two Perspectives, One Night</span>
-                        <span className="tabular" style={{ fontSize: 12.5, opacity: 0.7 }}>
-                          Canon #{computedRankScore}
-                        </span>
-                      </div>
-
-                      <div className="polaroid-ink-card">
-                        <div className="polaroid-ink-label" style={{ color: 'var(--accent)' }}>
-                          You wrote
-                        </div>
-                        <div
-                          className="polaroid-ink-text"
-                          style={capsuleSealed ? { filter: 'blur(4px)' } : undefined}
-                        >
-                          "{youNote}"
-                        </div>
-                      </div>
-
-                      <div className="polaroid-ink-card is-partner">
-                        <div className="polaroid-ink-label" style={{ color: 'var(--secondary)' }}>
-                          {partnerName || 'Maya'} wrote
-                        </div>
-                        <div
-                          className="polaroid-ink-text"
-                          style={capsuleSealed ? { filter: 'blur(4px)' } : undefined}
-                        >
-                          "{partnerNote}"
-                        </div>
-                      </div>
-                    </div>
-
-                    <div
-                      style={{
-                        fontSize: 12.5,
-                        opacity: 0.72,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                      }}
-                    >
-                      <span>{capsuleSealed ? '90-Day Time Capsule Sealed' : 'Signed in dual ink'}</span>
-                      <span className="tabular">
-                        You {seed.walkMinsYou ?? 9}m · {partnerName || 'Maya'} {seed.walkMinsPartner ?? 10}m
-                      </span>
-                    </div>
+          <div className="simple-polaroid-layout">
+            {/* Polaroid Preview */}
+            <div className="polaroid-face">
+              <div className="polaroid-photo-mat">
+                <img
+                  src={photoDataUrl || aerialUrl}
+                  alt={venueName}
+                  width={400}
+                  height={300}
+                  className={developing ? 'is-developing' : ''}
+                />
+              </div>
+              <div className="polaroid-caption-row">
+                <div style={{ minWidth: 0 }}>
+                  <div className="polaroid-hand-title">{venueName || 'Our Date'}</div>
+                  <div style={{ fontSize: 13.5, opacity: 0.72 }} className="tabular">
+                    {seed.neighborhood} · {existing?.dateISO || todayIso()}
                   </div>
                 </div>
+                <div className="wax-seal-badge is-accepted" style={{ width: 42, height: 42 }}>
+                  <img
+                    src="/images/date-seal.png"
+                    alt=""
+                    width={42}
+                    height={42}
+                    className="wax-seal-img"
+                  />
+                </div>
               </div>
+              {note.trim() && (
+                <p className="polaroid-ink-text" style={{ marginTop: 2 }}>
+                  "{note.trim()}"
+                </p>
+              )}
+            </div>
 
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+            {/* Clean 2-Field Form */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -365,203 +247,87 @@ export const PolaroidPassportModal: React.FC<PolaroidPassportModalProps> = ({
                 />
                 <button
                   type="button"
-                  className="btn-primary"
-                  style={{ height: 36, fontSize: 13.5 }}
+                  className="btn-soft"
+                  style={{ width: '100%', minHeight: 46 }}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <Camera size={15} strokeWidth={2} />
-                  <span>{photoDataUrl ? 'Replace Photo' : 'Add Candid Photo'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-soft"
-                  style={{ height: 36, fontSize: 13.5 }}
-                  onClick={() => setFlipped((f) => !f)}
-                >
-                  <RotateCw size={14} strokeWidth={2} />
-                  <span>{flipped ? 'View Front' : 'Flip & Sign Back'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn-soft"
-                  style={{ height: 36, fontSize: 13.5 }}
-                  disabled={exporting}
-                  onClick={() => void handleDownloadPng()}
-                >
-                  <Download size={14} strokeWidth={2} />
-                  <span>{exporting ? 'Rendering...' : 'Story PNG'}</span>
+                  <Camera size={16} strokeWidth={2} aria-hidden="true" />
+                  <span>{photoDataUrl ? 'Change Photo' : 'Add Photo (Optional)'}</span>
                 </button>
               </div>
-            </div>
 
-            {/* Right: Dual-Ink Signing, Couple Canon Duel & Bingo Stamps */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div>
                 <label className="field-label" htmlFor="polVenue">
-                  Spot / Night Title
+                  Spot Name
                 </label>
                 <input
                   id="polVenue"
                   className="cute-input"
+                  style={{ minHeight: 44 }}
                   type="text"
+                  required
+                  autoFocus
                   value={venueName}
                   onChange={(e) => setVenueName(e.target.value)}
                 />
               </div>
 
               <div>
-                <label className="field-label" htmlFor="polYouNote">
-                  Your 1-Line Highlight (Rose Ink)
+                <label className="field-label" htmlFor="polNote">
+                  Short Memory Note
                 </label>
-                <input
-                  id="polYouNote"
-                  className="cute-input"
-                  type="text"
-                  value={youNote}
-                  onChange={(e) => setYouNote(e.target.value)}
-                  onFocus={() => setFlipped(true)}
-                  placeholder="Best bite, table detail, or laugh..."
+                <textarea
+                  id="polNote"
+                  className="cute-textarea"
+                  style={{ minHeight: 92 }}
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="Best pastry on the block, rainy walk home..."
                 />
               </div>
 
-              <div>
-                <label className="field-label" htmlFor="polPartnerNote">
-                  {partnerName || 'Maya'}’s Inside-Joke Quote (Pistachio Ink)
-                </label>
-                <input
-                  id="polPartnerNote"
-                  className="cute-input"
-                  type="text"
-                  value={partnerNote}
-                  onChange={(e) => setPartnerNote(e.target.value)}
-                  onFocus={() => setFlipped(true)}
-                  placeholder="Out-of-context quote from tonight..."
-                />
-              </div>
-
-              {/* 1-Tap Beli-Style Couple Canon Duel */}
-              {rivalMemory && (
-                <div className="canon-duel-box">
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      fontFamily: 'var(--font-display)',
-                      fontSize: 13.5,
-                      fontWeight: 700,
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    <Trophy size={14} strokeWidth={2.1} />
-                    <span>Couple Canon Duel — Which night felt more iconic?</span>
-                  </div>
-                  <div className="canon-duel-grid">
-                    <button
-                      type="button"
-                      className={`canon-duel-btn${duelChoice === 'tonight' ? ' is-picked' : ''}`}
-                      onClick={() => setDuelChoice('tonight')}
-                    >
-                      <strong style={{ fontSize: 13.5 }}>{venueName || 'Tonight'}</strong>
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                        Takes the higher rank
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`canon-duel-btn${duelChoice === 'rival' ? ' is-picked' : ''}`}
-                      onClick={() => setDuelChoice('rival')}
-                    >
-                      <strong style={{ fontSize: 13.5 }}>{rivalMemory.venueName}</strong>
-                      <span style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
-                        Keeps its crown ({rivalMemory.dateISO})
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Bingo Square Auto-Stamp Picker */}
-              <div>
-                <span className="field-label">Stamp Matching 3x3 Bingo Squares</span>
-                <div className="twist-chips-grid">
-                  {BINGO_BOARD_SQUARES.map((sq) => {
-                    const active = bingoTags.includes(sq.id);
-                    return (
-                      <button
-                        key={sq.id}
-                        type="button"
-                        className={`twist-stamp-btn${active ? ' is-active' : ''}`}
-                        aria-pressed={active}
-                        onClick={() => toggleBingoTag(sq.id)}
-                      >
-                        {sq.title}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Optional 90-Day Time Capsule Seal */}
-              <div
-                className="settings-card"
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                }}
+              <button
+                type="button"
+                className="btn-soft"
+                style={{ minHeight: 44 }}
+                disabled={exporting}
+                onClick={() => void handleDownloadPng()}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <Clock size={15} strokeWidth={2} style={{ color: 'var(--accent)' }} />
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>90-Day Time Capsule</div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-secondary)' }}>
-                      Frost the back quotes until a future anniversary check-in
-                    </div>
-                  </div>
-                </div>
-                <label className="toggle-switch" aria-label="Enable 90-day time capsule">
-                  <input
-                    type="checkbox"
-                    checked={capsuleSealed}
-                    onChange={(e) => setCapsuleSealed(e.target.checked)}
-                  />
-                  <span className="toggle-track" />
-                </label>
-              </div>
+                <Download size={15} strokeWidth={2} aria-hidden="true" />
+                <span>{exporting ? 'Creating image...' : 'Download Polaroid PNG'}</span>
+              </button>
             </div>
           </div>
         </div>
 
         <div className="modal-foot">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {existing && onDeleteMemory ? (
-              <button
-                type="button"
-                className="btn-soft"
-                style={{ height: 36, fontSize: 13.5 }}
-                onClick={() => void handleDelete()}
-              >
-                <Trash2 size={14} strokeWidth={2} />
-                <span>Remove Stamp</span>
-              </button>
-            ) : (
-              <span style={{ fontSize: 13, color: 'var(--ink-tertiary)' }}>
-                Stored privately in device IndexedDB ($0 photo cost).
-              </span>
-            )}
-          </div>
+          {existing && onDeleteMemory ? (
+            <button
+              type="button"
+              className="btn-soft"
+              style={{ minHeight: 44 }}
+              onClick={() => void handleDelete()}
+            >
+              <Trash2 size={15} strokeWidth={2} aria-hidden="true" />
+              <span>Delete</span>
+            </button>
+          ) : (
+            <span style={{ fontSize: 13, color: 'var(--ink-tertiary)' }}>
+              Saved privately on this device.
+            </span>
+          )}
+
           <button
-            type="button"
+            type="submit"
             className="btn-primary"
+            style={{ minHeight: 48, padding: '0 22px' }}
             disabled={saving}
-            onClick={() => void handleSave()}
           >
-            <Check size={16} strokeWidth={2.2} />
-            <span>{saving ? 'Stamping...' : existing ? 'Update Polaroid' : 'Press Wax Seal & Save'}</span>
+            <Check size={16} strokeWidth={2.2} aria-hidden="true" />
+            <span>{saving ? 'Saving...' : 'Save Memory'}</span>
           </button>
         </div>
-      </div>
-    </div>
+      </form>
+    </dialog>
   );
 };

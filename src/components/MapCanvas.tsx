@@ -558,23 +558,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           );
         }
 
-        // Add dashed couple walking path GeoJSON
+        // Add couple path GeoJSON source (empty by default until 2-person pawns or mystery trail active)
         const routeData: GeoJSON.FeatureCollection = {
           type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              properties: {},
-              geometry: {
-                type: 'LineString',
-                coordinates: [
-                  [midpoint.personA.lng, midpoint.personA.lat],
-                  [midpoint.lng, midpoint.lat],
-                  [midpoint.personB.lng, midpoint.personB.lat],
-                ],
-              },
-            },
-          ],
+          features: [],
         };
 
         if (!map.getSource('couple-path')) {
@@ -662,22 +649,27 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     if (!map || !mapLoaded || useFallback) return;
     const src = map.getSource('couple-path') as maplibregl.GeoJSONSource | undefined;
     if (src) {
-      const startA = youPawn ?? midpoint.personA;
-      const startB = partnerPawn ?? midpoint.personB;
-      const features: GeoJSON.Feature[] = [
-        {
+      const features: GeoJSON.Feature[] = [];
+      const showCoupleRoute =
+        Boolean(youPawn && partnerPawn) &&
+        Number.isFinite(youPawn!.lat) &&
+        Number.isFinite(partnerPawn!.lat);
+
+      if (showCoupleRoute) {
+        features.push({
           type: 'Feature',
           properties: { kind: 'commute' },
           geometry: {
             type: 'LineString',
             coordinates: [
-              [startA.lng, startA.lat],
+              [youPawn!.lng, youPawn!.lat],
               [midpoint.lng, midpoint.lat],
-              [startB.lng, startB.lat],
+              [partnerPawn!.lng, partnerPawn!.lat],
             ],
           },
-        },
-      ];
+        });
+      }
+
       if (mysteryStops.length >= 2) {
         const trailCoords = mysteryStops
           .filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng))
@@ -696,6 +688,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           });
         }
       }
+
       src.setData({
         type: 'FeatureCollection',
         features,
@@ -774,46 +767,66 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         .forEach((el) => el.remove());
     }
 
-    const midEl = document.createElement('div');
-    midEl.className = 'ym-midpoint';
-    midEl.innerHTML =
-      '<span class="ym-midpoint-halo"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>' +
-      `<span class="ym-midpoint-tag tabular">${escapeHtml(midpoint.label)} · ${midpoint.walkMins} min</span>`;
-    const midMarker = new maplibregl.Marker({ element: midEl, anchor: 'center' })
-      .setLngLat([midpoint.lng, midpoint.lat])
-      .addTo(map);
-    markersRef.current.push(midMarker);
+    const showCouplePawns = Boolean(
+      youPawn &&
+        partnerPawn &&
+        Number.isFinite(youPawn.lat) &&
+        Number.isFinite(youPawn.lng) &&
+        Number.isFinite(partnerPawn.lat) &&
+        Number.isFinite(partnerPawn.lng),
+    );
 
-    // Enamel Home Pawns (You blush pawn & Partner pistachio pawn)
-    const pawnEntries: Array<{ pawn: MapPawnInfo; role: 'you' | 'partner' }> = [];
-    if (youPawn && Number.isFinite(youPawn.lat) && Number.isFinite(youPawn.lng)) {
-      pawnEntries.push({ pawn: youPawn, role: 'you' });
-    }
-    if (partnerPawn && Number.isFinite(partnerPawn.lat) && Number.isFinite(partnerPawn.lng)) {
-      pawnEntries.push({ pawn: partnerPawn, role: 'partner' });
-    }
-    for (const { pawn, role } of pawnEntries) {
-      const pawnEl = document.createElement('div');
-      pawnEl.className = `ym-board-pawn is-${role}`;
-      const initial = escapeHtml((pawn.label || (role === 'you' ? 'Y' : 'M')).charAt(0).toUpperCase());
-      const bg = role === 'you' ? 'var(--accent, #D96380)' : 'var(--secondary, #58977E)';
-      pawnEl.style.cssText =
-        'display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 5px;border-radius:999px;' +
-        'background:var(--bg-elevated, #FFFDFB);border:2px solid ' +
-        bg +
-        ';box-shadow:0 6px 16px rgba(59,37,46,0.16);font-weight:700;font-size:12.5px;color:var(--ink-primary, #3B252E);pointer-events:none;';
-      pawnEl.innerHTML =
-        `<span style="width:20px;height:20px;border-radius:50%;background:${bg};color:#FFF;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;">${initial}</span>` +
-        `<span class="tabular">${escapeHtml(pawn.label)} · ${Math.max(1, Math.round(pawn.walkMins))}m</span>`;
-      const pawnMarker = new maplibregl.Marker({ element: pawnEl, anchor: 'center' })
-        .setLngLat([pawn.lng, pawn.lat])
+    // Only render Midpoint + Enamel Pawns when both people's routes are explicitly active
+    if (showCouplePawns && youPawn && partnerPawn) {
+      const midEl = document.createElement('div');
+      midEl.className = 'ym-midpoint';
+      midEl.innerHTML =
+        '<span class="ym-midpoint-halo"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>' +
+        `<span class="ym-midpoint-tag tabular">${escapeHtml(midpoint.label)} · ${midpoint.walkMins} min</span>`;
+      const midMarker = new maplibregl.Marker({ element: midEl, anchor: 'center' })
+        .setLngLat([midpoint.lng, midpoint.lat])
         .addTo(map);
-      markersRef.current.push(pawnMarker);
+      markersRef.current.push(midMarker);
+
+      const pawnEntries: Array<{ pawn: MapPawnInfo; role: 'you' | 'partner' }> = [
+        { pawn: youPawn, role: 'you' },
+        { pawn: partnerPawn, role: 'partner' },
+      ];
+      for (const { pawn, role } of pawnEntries) {
+        const pawnEl = document.createElement('div');
+        pawnEl.className = `ym-board-pawn is-${role}`;
+        const initial = escapeHtml((pawn.label || (role === 'you' ? 'Y' : 'M')).charAt(0).toUpperCase());
+        const bg = role === 'you' ? 'var(--accent, #D96380)' : 'var(--secondary, #58977E)';
+        pawnEl.style.cssText =
+          'display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 5px;border-radius:999px;' +
+          'background:var(--bg-elevated, #FFFDFB);border:2px solid ' +
+          bg +
+          ';box-shadow:0 6px 16px rgba(59,37,46,0.16);font-weight:700;font-size:12.5px;color:var(--ink-primary, #3B252E);pointer-events:none;';
+        pawnEl.innerHTML =
+          `<span style="width:20px;height:20px;border-radius:50%;background:${bg};color:#FFF;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;">${initial}</span>` +
+          `<span class="tabular">${escapeHtml(pawn.label)} · ${Math.max(1, Math.round(pawn.walkMins))}m</span>`;
+        const pawnMarker = new maplibregl.Marker({ element: pawnEl, anchor: 'center' })
+          .setLngLat([pawn.lng, pawn.lat])
+          .addTo(map);
+        markersRef.current.push(pawnMarker);
+      }
     }
 
-    // Frosted Mystery Clouds (Fog of Romance for sealed stops; revealed trail pill when cracked)
+    // Sealed Frosted Mystery Clouds (never duplicate an unsealed badge on top of a venue pin!)
     mysteryStops.forEach((stop) => {
       if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) return;
+
+      if (!stop.sealed) {
+        const overlapsVenue = visiblePlaces.some(
+          (p) =>
+            p.id === stop.placeId ||
+            (Number.isFinite(p.lat) &&
+              Number.isFinite(p.lng) &&
+              Math.hypot(p.lat - stop.lat, p.lng - stop.lng) < 0.0008),
+        );
+        if (overlapsVenue) return;
+      }
+
       const coords = stop.sealed
         ? obfuscateSealedCoords(stop.id, stop.lat, stop.lng)
         : { lat: stop.lat, lng: stop.lng };
@@ -830,19 +843,19 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       if (stop.sealed) {
         btn.style.cssText =
           'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;' +
-          'width:128px;height:128px;border-radius:50%;cursor:pointer;' +
-          'background:radial-gradient(circle, rgba(253,232,238,0.92) 0%, rgba(242,156,180,0.42) 60%, rgba(242,156,180,0.04) 100%);' +
-          'border:1.5px dashed rgba(217,99,128,0.55);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);' +
-          'box-shadow:0 8px 26px rgba(217,99,128,0.22);color:var(--ink-primary, #3B252E);';
+          'width:116px;height:116px;border-radius:50%;cursor:pointer;' +
+          'background:radial-gradient(circle, rgba(253,232,238,0.92) 0%, rgba(242,156,180,0.38) 60%, rgba(242,156,180,0.04) 100%);' +
+          'border:1.5px dashed rgba(217,99,128,0.52);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);' +
+          'box-shadow:0 8px 24px rgba(217,99,128,0.2);color:var(--ink-primary, #3B252E);';
         btn.innerHTML =
-          '<span style="width:34px;height:34px;border-radius:50%;background:var(--accent, #D96380);color:#FFF;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;box-shadow:0 4px 12px rgba(217,99,128,0.38);">?</span>' +
-          `<span style="padding:2px 9px;border-radius:999px;background:var(--bg-elevated, #FFFDFB);font-size:11.5px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.08);">Stop ${roman} Sealed</span>`;
+          '<span style="width:32px;height:32px;border-radius:50%;background:var(--accent, #D96380);color:#FFF;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;box-shadow:0 4px 12px rgba(217,99,128,0.36);">?</span>' +
+          '<span style="padding:2px 9px;border-radius:999px;background:var(--bg-elevated, #FFFDFB);font-size:11.5px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.08);">Mystery Spot</span>';
       } else {
         btn.style.cssText =
           'display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;cursor:pointer;' +
           'background:var(--accent, #D96380);color:#FFF;border:2px solid #FFFDFB;' +
           'box-shadow:0 8px 20px rgba(217,99,128,0.3);font-weight:700;font-size:13px;';
-        btn.innerHTML = `<span>Stop ${roman} · ${escapeHtml(stop.venueName.slice(0, 20))}</span>`;
+        btn.innerHTML = `<span>${escapeHtml(stop.venueName.slice(0, 22))}</span>`;
       }
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
@@ -854,26 +867,33 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       markersRef.current.push(marker);
     });
 
-    // Miniature Tilted Polaroid Memory Pins
+    // Miniature Tilted Polaroid Memory Pins (skip exact overlap with active selected venue)
+    const activeVenue = visiblePlaces.find((p) => p.id === selectedPlaceId);
     polaroidMemories.slice(0, 16).forEach((mem, idx) => {
       if (!Number.isFinite(mem.lat) || !Number.isFinite(mem.lng)) return;
+      if (
+        activeVenue &&
+        Math.hypot(activeVenue.lat - mem.lat, activeVenue.lng - mem.lng) < 0.0005
+      ) {
+        return;
+      }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'ym-polaroid-pin';
       const tilt = idx % 2 === 0 ? -4 : 4;
       btn.setAttribute('aria-label', `Polaroid memory at ${mem.venueName}`);
       btn.style.cssText =
-        `display:flex;flex-direction:column;align-items:center;width:58px;padding:4px 4px 7px;border-radius:7px;cursor:pointer;` +
+        `display:flex;flex-direction:column;align-items:center;width:54px;padding:4px 4px 6px;border-radius:7px;cursor:pointer;` +
         `background:#FFFDFB;border:1.5px solid rgba(217,99,128,0.38);box-shadow:0 6px 16px rgba(59,37,46,0.22);` +
         `transform:rotate(${tilt}deg);color:#3B252E;`;
       const thumbUrl = mem.photoDataUrl || mem.aerialFallbackUrl;
       const thumbHtml = thumbUrl
-        ? `<span style="width:48px;height:40px;border-radius:4px;overflow:hidden;display:block;background:#FDECF0;"><img src="${escapeHtml(thumbUrl)}" alt="" width="48" height="40" style="width:100%;height:100%;object-fit:cover;display:block;" /></span>`
-        : '<span style="width:48px;height:40px;border-radius:4px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#FDECF0,#F5D4DF);color:#D96380;font-weight:800;font-size:13px;">Y&amp;M</span>';
-      const caption = escapeHtml(mem.venueName.split(' ')[0].slice(0, 9));
+        ? `<span style="width:44px;height:36px;border-radius:4px;overflow:hidden;display:block;background:#FDECF0;"><img src="${escapeHtml(thumbUrl)}" alt="" width="44" height="36" style="width:100%;height:100%;object-fit:cover;display:block;" /></span>`
+        : '<span style="width:44px;height:36px;border-radius:4px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#FDECF0,#F5D4DF);color:#D96380;font-weight:800;font-size:12px;">Y&amp;M</span>';
+      const caption = escapeHtml(mem.venueName.split(' ')[0].slice(0, 8));
       btn.innerHTML =
         thumbHtml +
-        `<span style="margin-top:3px;font-size:9.5px;font-weight:700;max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${caption}</span>`;
+        `<span style="margin-top:3px;font-size:9.5px;font-weight:700;max-width:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${caption}</span>`;
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         onSelectMemory?.(mem.id);
@@ -884,13 +904,15 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       markersRef.current.push(marker);
     });
 
+    // Calm Venue Pins: Highlight selected spot with a full pill; keep other spots as subtle compact dots
     visiblePlaces.forEach((place, idx) => {
       if (!Number.isFinite(place.lat) || !Number.isFinite(place.lng)) return;
       const isSelected = place.id === selectedPlaceId;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `ym-pin-btn${isSelected ? ' is-selected' : ''}`;
-      btn.style.animationDelay = `${idx * 60}ms`;
+      btn.className = `ym-pin-btn${isSelected ? ' is-selected' : ' is-subtle'}`;
+      btn.style.animationDelay = `${idx * 45}ms`;
+      btn.title = place.name;
       btn.setAttribute(
         'aria-label',
         place.hasRealRating && place.rating > 0
@@ -898,29 +920,36 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           : place.name,
       );
 
-      const rawShort = place.name.split(' ').slice(0, 3).join(' ');
-      const shortName = rawShort.length > 18 ? `${rawShort.slice(0, 17).trimEnd()}...` : rawShort;
-      const label =
-        place.hasRealRating && place.rating > 0
-          ? isSelected
+      if (isSelected) {
+        btn.style.zIndex = '12';
+        const rawShort = place.name.split(' ').slice(0, 3).join(' ');
+        const shortName = rawShort.length > 20 ? `${rawShort.slice(0, 19).trimEnd()}...` : rawShort;
+        const label =
+          place.hasRealRating && place.rating > 0
             ? `${place.rating.toFixed(1)} · ${shortName}`
-            : `${place.rating.toFixed(1)}`
-          : shortName;
-      const matchBadge =
-        place.hasRealRating && place.matchScore > 0
-          ? `<span class="ym-pin-match tabular">${place.matchScore}%</span>`
-          : '';
-
-      btn.innerHTML =
-        `<span class="ym-pin-capsule tabular">${getCategoryIconSvg(place.category)}<span>${label}</span>${matchBadge}</span>` +
-        '<span class="ym-pin-pointer" aria-hidden="true"></span>';
+            : shortName;
+        btn.innerHTML =
+          `<span class="ym-pin-capsule tabular">${getCategoryIconSvg(place.category)}<span>${escapeHtml(label)}</span></span>` +
+          '<span class="ym-pin-pointer" aria-hidden="true"></span>';
+      } else {
+        btn.style.zIndex = '2';
+        btn.style.cssText =
+          'width:34px;height:34px;border-radius:50%;padding:0;display:inline-flex;align-items:center;justify-content:center;' +
+          'background:var(--bg-elevated, #FFFDFB);color:var(--accent-deep, #B84260);' +
+          'border:2px solid var(--accent, #D96380);box-shadow:0 4px 12px rgba(59,37,46,0.18);cursor:pointer;' +
+          'transition:transform 0.18s ease;';
+        btn.innerHTML = getCategoryIconSvg(place.category);
+      }
 
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         onSelectPlace(place.id);
       });
 
-      const marker = new maplibregl.Marker({ element: btn, anchor: 'bottom' })
+      const marker = new maplibregl.Marker({
+        element: btn,
+        anchor: isSelected ? 'bottom' : 'center',
+      })
         .setLngLat([place.lng, place.lat])
         .addTo(map);
       markersRef.current.push(marker);
@@ -1210,90 +1239,90 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
           </svg>
 
           <div className="fallback-pins-layer">
-            <div
-              className="ym-midpoint is-fallback"
-              style={{
-                left: compactIos ? '50%' : '45%',
-                top: compactIos ? '28%' : '40%',
-              }}
-            >
-              <span className="ym-midpoint-halo">
-                <Heart size={13} fill="currentColor" strokeWidth={1.5} />
-              </span>
-              <span className="ym-midpoint-tag tabular">
-                {midpoint.label} · {midpoint.walkMins} min
-              </span>
-            </div>
+            {youPawn && partnerPawn && (
+              <>
+                <div
+                  className="ym-midpoint is-fallback"
+                  style={{
+                    left: compactIos ? '50%' : '45%',
+                    top: compactIos ? '28%' : '40%',
+                  }}
+                >
+                  <span className="ym-midpoint-halo">
+                    <Heart size={13} fill="currentColor" strokeWidth={1.5} />
+                  </span>
+                  <span className="ym-midpoint-tag tabular">
+                    {midpoint.label} · {midpoint.walkMins} min
+                  </span>
+                </div>
 
-            {youPawn && (
-              <div
-                className="ym-board-pawn is-you is-fallback"
-                style={{
-                  position: 'absolute',
-                  left: compactIos ? '20%' : '26%',
-                  top: compactIos ? '34%' : '30%',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px 4px 5px',
-                  borderRadius: 999,
-                  background: 'var(--bg-elevated)',
-                  border: '2px solid var(--accent)',
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                }}
-              >
-                <span>{youPawn.label} · {youPawn.walkMins}m</span>
-              </div>
+                <div
+                  className="ym-board-pawn is-you is-fallback"
+                  style={{
+                    position: 'absolute',
+                    left: compactIos ? '20%' : '26%',
+                    top: compactIos ? '34%' : '30%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 10px 4px 5px',
+                    borderRadius: 999,
+                    background: 'var(--bg-elevated)',
+                    border: '2px solid var(--accent)',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                  }}
+                >
+                  <span>{youPawn.label} · {youPawn.walkMins}m</span>
+                </div>
+
+                <div
+                  className="ym-board-pawn is-partner is-fallback"
+                  style={{
+                    position: 'absolute',
+                    left: compactIos ? '64%' : '62%',
+                    top: compactIos ? '34%' : '30%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '4px 10px 4px 5px',
+                    borderRadius: 999,
+                    background: 'var(--bg-elevated)',
+                    border: '2px solid var(--secondary)',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                  }}
+                >
+                  <span>{partnerPawn.label} · {partnerPawn.walkMins}m</span>
+                </div>
+              </>
             )}
 
-            {partnerPawn && (
-              <div
-                className="ym-board-pawn is-partner is-fallback"
-                style={{
-                  position: 'absolute',
-                  left: compactIos ? '64%' : '62%',
-                  top: compactIos ? '34%' : '30%',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px 4px 5px',
-                  borderRadius: 999,
-                  background: 'var(--bg-elevated)',
-                  border: '2px solid var(--secondary)',
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                }}
-              >
-                <span>{partnerPawn.label} · {partnerPawn.walkMins}m</span>
-              </div>
-            )}
-
-            {mysteryStops.map((stop, idx) => (
-              <button
-                key={stop.id}
-                type="button"
-                className={`ym-mystery-cloud is-fallback${stop.sealed ? ' is-sealed' : ' is-unsealed'}`}
-                style={{
-                  position: 'absolute',
-                  left: `${36 + idx * 24}%`,
-                  top: `${32 + idx * 14}%`,
-                  padding: stop.sealed ? '10px 14px' : '6px 12px',
-                  borderRadius: 999,
-                  border: '1.5px dashed var(--accent)',
-                  background: 'var(--accent-wash)',
-                  color: 'var(--ink-primary)',
-                  fontWeight: 700,
-                  fontSize: 12.5,
-                  cursor: 'pointer',
-                }}
-                onClick={() => onSelectMysteryStop?.(stop.id)}
-              >
-                {stop.sealed
-                  ? `? Stop ${stop.stopNumber === 1 ? 'I' : 'II'} Sealed`
-                  : `Stop ${stop.stopNumber === 1 ? 'I' : 'II'} · ${stop.venueName}`}
-              </button>
-            ))}
+            {mysteryStops
+              .filter((stop) => stop.sealed)
+              .map((stop, idx) => (
+                <button
+                  key={stop.id}
+                  type="button"
+                  className="ym-mystery-cloud is-fallback is-sealed"
+                  style={{
+                    position: 'absolute',
+                    left: `${36 + idx * 24}%`,
+                    top: `${32 + idx * 14}%`,
+                    padding: '10px 14px',
+                    borderRadius: 999,
+                    border: '1.5px dashed var(--accent)',
+                    background: 'var(--accent-wash)',
+                    color: 'var(--ink-primary)',
+                    fontWeight: 700,
+                    fontSize: 12.5,
+                    cursor: 'pointer',
+                  }}
+                  onClick={() => onSelectMysteryStop?.(stop.id)}
+                >
+                  ? Mystery Spot
+                </button>
+              ))}
 
             {polaroidMemories.slice(0, 6).map((mem, idx) => (
               <button
@@ -1328,33 +1357,55 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 y: compactIos ? 24 + (idx % 2) * 18 : 26 + (idx % 2) * 20,
               };
               const rawShort = place.name.split(' ').slice(0, 3).join(' ');
-              const shortName = rawShort.length > 18 ? `${rawShort.slice(0, 17).trimEnd()}...` : rawShort;
+              const shortName = rawShort.length > 20 ? `${rawShort.slice(0, 19).trimEnd()}...` : rawShort;
               const fallbackLabel =
                 place.hasRealRating && place.rating > 0
-                  ? isSelected
-                    ? `${place.rating.toFixed(1)} · ${shortName}`
-                    : place.rating.toFixed(1)
+                  ? `${place.rating.toFixed(1)} · ${shortName}`
                   : shortName;
               return (
                 <button
                   key={place.id}
                   type="button"
-                  className={`ym-pin-btn is-fallback${isSelected ? ' is-selected' : ''}`}
-                  style={{
-                    left: `${coords.x}%`,
-                    top: `${coords.y}%`,
-                    animationDelay: `${idx * 60}ms`,
-                  }}
+                  title={place.name}
+                  aria-label={place.name}
+                  className={`ym-pin-btn is-fallback${isSelected ? ' is-selected' : ' is-subtle'}`}
+                  style={
+                    isSelected
+                      ? {
+                          left: `${coords.x}%`,
+                          top: `${coords.y}%`,
+                          zIndex: 12,
+                          animationDelay: `${idx * 45}ms`,
+                        }
+                      : {
+                          left: `${coords.x}%`,
+                          top: `${coords.y}%`,
+                          width: 34,
+                          height: 34,
+                          borderRadius: '50%',
+                          padding: 0,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          background: 'var(--bg-elevated)',
+                          color: 'var(--accent-deep)',
+                          border: '2px solid var(--accent)',
+                          boxShadow: '0 4px 12px rgba(59,37,46,0.16)',
+                        }
+                  }
                   onClick={() => onSelectPlace(place.id)}
                 >
-                  <span className="ym-pin-capsule tabular">
-                    {renderFallbackCategoryIcon(place.category)}
-                    <span>{fallbackLabel}</span>
-                    {place.hasRealRating && place.matchScore > 0 && (
-                      <span className="ym-pin-match tabular">{place.matchScore}%</span>
-                    )}
-                  </span>
-                  <span className="ym-pin-pointer" aria-hidden="true" />
+                  {isSelected ? (
+                    <>
+                      <span className="ym-pin-capsule tabular">
+                        {renderFallbackCategoryIcon(place.category)}
+                        <span>{fallbackLabel}</span>
+                      </span>
+                      <span className="ym-pin-pointer" aria-hidden="true" />
+                    </>
+                  ) : (
+                    renderFallbackCategoryIcon(place.category)
+                  )}
                 </button>
               );
             })}

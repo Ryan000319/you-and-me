@@ -283,11 +283,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
               <MapPin size={15} strokeWidth={2} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             )}
             <span>
-              {isLocating
-                ? 'Detecting GPS...'
-                : gameStatusText
-                  ? gameStatusText
-                  : `Near ${shortArea}`}
+              {isLocating ? 'Detecting GPS...' : `Near ${shortArea}`}
             </span>
             {partnerJoined ? (
               <span className="monogram-stack" aria-hidden="true" style={{ marginLeft: 2 }}>
@@ -315,7 +311,10 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
 
       {/* Expanded Morphing Control Panel */}
       {expanded && (
-        <div className="island-panel" role="dialog" aria-label="Dynamic Island Controls">
+        <div className="island-panel" role="dialog" aria-label="Where are we going out?">
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: -2 }}>
+            Where are we going out?
+          </div>
           {/* Location Search + Auto-Detect */}
           <form className="island-search-row" onSubmit={handleSearchSubmit}>
             <div className="island-search-box">

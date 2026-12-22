@@ -1,32 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Sparkles,
-  RefreshCw,
-  Check,
-  EyeOff,
-  Footprints,
-  Eraser,
-} from 'lucide-react';
-import type { ScratchCoasterPrompt, WalkSpotToken } from '../types';
+import { Sparkles, RefreshCw, EyeOff, Eraser, ArrowLeft } from 'lucide-react';
+import type { ScratchCoasterPrompt } from '../types';
 
 interface ScratchCoasterCardProps {
   prompt: ScratchCoasterPrompt;
-  walkTokens: WalkSpotToken[];
-  punchedTokenIds: string[];
-  compact?: boolean;
-  onPunchToken: (tokenId: string) => void;
   onSwapCoaster: () => void;
-  onRevealComplete?: () => void;
+  onBack?: () => void;
 }
 
 export const ScratchCoasterCard: React.FC<ScratchCoasterCardProps> = ({
   prompt,
-  walkTokens,
-  punchedTokenIds,
-  compact = false,
-  onPunchToken,
   onSwapCoaster,
-  onRevealComplete,
+  onBack,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingRef = useRef(false);
@@ -45,17 +30,14 @@ export const ScratchCoasterCard: React.FC<ScratchCoasterCardProps> = ({
     ctx.globalCompositeOperation = 'source-over';
     ctx.clearRect(0, 0, width, height);
 
-    // Metallic rose-gold foil sheen
     const grad = ctx.createLinearGradient(0, 0, width, height);
     grad.addColorStop(0, '#E7B5BE');
-    grad.addColorStop(0.32, '#F3D2D8');
-    grad.addColorStop(0.6, '#D99BA8');
-    grad.addColorStop(0.84, '#F5D6DC');
+    grad.addColorStop(0.35, '#F3D2D8');
+    grad.addColorStop(0.65, '#D99BA8');
     grad.addColorStop(1, '#CE8E9B');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
-    // Subtle brushed diagonal metallic shimmer lines
     ctx.strokeStyle = 'rgba(255, 250, 248, 0.28)';
     ctx.lineWidth = 1;
     for (let x = -height; x < width + height; x += 14) {
@@ -65,18 +47,16 @@ export const ScratchCoasterCard: React.FC<ScratchCoasterCardProps> = ({
       ctx.stroke();
     }
 
-    // Embossed center prompt text
-    ctx.fillStyle = 'rgba(84, 42, 54, 0.78)';
-    ctx.font = '700 13px "Quicksand", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(84, 42, 54, 0.82)';
+    ctx.font = '700 14px "Quicksand", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('RUB ROSE FOIL TO UNCOVER TABLE SPARK', width / 2, height / 2 - 9);
-    ctx.font = '600 11.5px "Nunito", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(84, 42, 54, 0.62)';
-    ctx.fillText('15-second micro-pact for two', width / 2, height / 2 + 11);
+    ctx.fillText('RUB TO REVEAL TABLE ICEBREAKER', width / 2, height / 2 - 10);
+    ctx.font = '600 12px "Nunito", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(84, 42, 54, 0.65)';
+    ctx.fillText('Or tap Reveal below', width / 2, height / 2 + 12);
   }, []);
 
-  // Reset foil whenever the coaster prompt swaps
   useEffect(() => {
     setRevealed(false);
     setRestingMode(false);
@@ -93,20 +73,18 @@ export const ScratchCoasterCard: React.FC<ScratchCoasterCardProps> = ({
     try {
       const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       let cleared = 0;
-      const step = 16; // sample every 4th pixel for speed
       let total = 0;
-      for (let i = 3; i < data.length; i += step) {
+      for (let i = 3; i < data.length; i += 16) {
         total += 1;
         if (data[i] < 64) cleared += 1;
       }
-      if (total > 0 && cleared / total >= 0.42) {
+      if (total > 0 && cleared / total >= 0.38) {
         setRevealed(true);
-        onRevealComplete?.();
       }
     } catch {
-      // Fallback if getImageData fails in headless mode
+      // Ignore readback errors
     }
-  }, [revealed, onRevealComplete]);
+  }, [revealed]);
 
   const scratchAtPoint = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -121,96 +99,67 @@ export const ScratchCoasterCard: React.FC<ScratchCoasterCardProps> = ({
     if (!ctx) return;
     ctx.globalCompositeOperation = 'destination-out';
     ctx.beginPath();
-    ctx.arc(x, y, 22, 0, Math.PI * 2);
+    ctx.arc(x, y, 24, 0, Math.PI * 2);
     ctx.fill();
 
     scratchSamplesRef.current += 1;
-    if (scratchSamplesRef.current % 6 === 0) {
+    if (scratchSamplesRef.current % 5 === 0) {
       checkScratchedCoverage();
     }
   };
 
-  const handleQuickScratch = () => {
-    if (revealed) return;
-    setRevealed(true);
-    onRevealComplete?.();
-  };
-
-  const punchedSet = new Set(punchedTokenIds);
-
   return (
-    <section
-      className={`coaster-stage${compact ? ' is-compact' : ''}`}
-      aria-label="Rose-Foil Table Spark Coaster"
-    >
-      {/* Coaster Header */}
-      <div className="coaster-header">
-        <div className="coaster-kicker">
-          <Sparkles size={14} strokeWidth={2.1} />
-          <span>Table Spark Coaster</span>
-        </div>
-        <div className="coaster-header-actions">
-          {!revealed && (
-            <button
-              type="button"
-              className="coaster-mini-btn"
-              onClick={handleQuickScratch}
-            >
-              <Eraser size={13} strokeWidth={2} />
-              <span>Quick Scratch</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="coaster-mini-btn"
-            onClick={onSwapCoaster}
-            title="Swap coaster for a fresh spark"
-          >
-            <RefreshCw size={13} strokeWidth={2} />
-            <span>Swap</span>
-          </button>
-        </div>
+    <section className="simple-subview" aria-label="Table Icebreaker">
+      {onBack && (
+        <button type="button" className="simple-back-link" onClick={onBack}>
+          <ArrowLeft size={16} strokeWidth={2.1} aria-hidden="true" />
+          <span>Back to date</span>
+        </button>
+      )}
+
+      <div className="simple-subview-head">
+        <h3 className="simple-subview-title">Table Icebreaker</h3>
+        <p className="simple-subview-sub">
+          Scratch off one lighthearted prompt while you wait for your order.
+        </p>
       </div>
 
-      {/* Tactile Coaster Surface (or Resting Phones-Down Card) */}
       {restingMode ? (
         <div className="coaster-resting-card">
-          <EyeOff size={20} strokeWidth={1.9} style={{ color: 'var(--accent)' }} />
+          <EyeOff size={22} strokeWidth={1.9} style={{ color: 'var(--accent)' }} aria-hidden="true" />
           <div>
-            <div className="coaster-resting-title">Phones face-down — enjoy your table</div>
+            <div className="coaster-resting-title">Now put phones away &amp; enjoy your date</div>
             <p className="coaster-resting-sub">
-              Pact active: {prompt.pactTitle}. Pick your phone back up when it is time to stamp your Polaroid.
+              {prompt.pactTitle} — have fun together.
             </p>
           </div>
           <button
             type="button"
             className="btn-soft"
-            style={{ height: 32, padding: '0 12px', fontSize: 13 }}
+            style={{ minHeight: 44 }}
             onClick={() => setRestingMode(false)}
           >
-            Peek Back
+            Show prompt again
           </button>
         </div>
       ) : (
         <div className={`coaster-card-shell${revealed ? ' is-revealed' : ''}`}>
-          {/* Underlying Letterpress Pact + Table Spark */}
           <div className="coaster-under-content">
-            <div className="coaster-pact-badge">Micro-Pact</div>
+            <div className="coaster-pact-badge">Fun Challenge</div>
             <h4 className="coaster-pact-title">{prompt.pactTitle}</h4>
             <p className="coaster-pact-detail">{prompt.pactDetail}</p>
             <div className="coaster-spark-divider" />
-            <div className="coaster-spark-label">Table Spark</div>
+            <div className="coaster-spark-label">Ask Each Other</div>
             <p className="coaster-spark-question">"{prompt.sparkQuestion}"</p>
           </div>
 
-          {/* Interactive HTML5 Rose-Foil Canvas Overlay */}
           {!revealed && (
             <canvas
               ref={canvasRef}
-              width={340}
-              height={168}
+              width={360}
+              height={190}
               className="coaster-foil-canvas"
-              aria-label="Scratch rose foil to reveal table spark"
+              aria-label="Scratch rose foil to reveal table icebreaker"
               onPointerDown={(e) => {
                 isDrawingRef.current = true;
                 e.currentTarget.setPointerCapture(e.pointerId);
@@ -232,56 +181,39 @@ export const ScratchCoasterCard: React.FC<ScratchCoasterCardProps> = ({
         </div>
       )}
 
-      {revealed && !restingMode && (
-        <div className="coaster-footer-bar">
+      <div className="simple-coaster-actions">
+        {!revealed ? (
           <button
             type="button"
-            className="btn-soft"
-            style={{ height: 32, padding: '0 12px', fontSize: 13, width: '100%' }}
+            className="btn-primary"
+            style={{ minHeight: 48, flex: 1 }}
+            onClick={() => setRevealed(true)}
+          >
+            <Eraser size={16} strokeWidth={2} aria-hidden="true" />
+            <span>Reveal</span>
+          </button>
+        ) : !restingMode ? (
+          <button
+            type="button"
+            className="btn-primary"
+            style={{ minHeight: 48, flex: 1 }}
             onClick={() => setRestingMode(true)}
           >
-            <EyeOff size={14} strokeWidth={2} />
-            <span>Flip phone face-down &amp; enjoy dinner</span>
+            <Sparkles size={16} strokeWidth={2} aria-hidden="true" />
+            <span>Put phones away</span>
           </button>
-        </div>
-      )}
+        ) : null}
 
-      {/* 3-Token Spot-It Walk Strip */}
-      {walkTokens.length > 0 && (
-        <div className="walk-strip-box">
-          <div className="walk-strip-head">
-            <span className="walk-strip-title">
-              <Footprints size={14} strokeWidth={2} />
-              <span>Stroll Spot-It Strip</span>
-            </span>
-            <span className="walk-strip-count tabular">
-              {walkTokens.filter((t) => punchedSet.has(t.id)).length}/{walkTokens.length} punched
-            </span>
-          </div>
-          <p className="walk-strip-hint">
-            Glance once before walking, pocket your phone, and punch what you spotted together.
-          </p>
-          <div className="walk-token-list">
-            {walkTokens.map((token) => {
-              const punched = punchedSet.has(token.id);
-              return (
-                <button
-                  key={token.id}
-                  type="button"
-                  className={`walk-token-chip${punched ? ' is-punched' : ''}`}
-                  aria-pressed={punched}
-                  onClick={() => onPunchToken(token.id)}
-                >
-                  <span className="walk-token-hole" aria-hidden="true">
-                    {punched && <Check size={11} strokeWidth={2.8} />}
-                  </span>
-                  <span className="walk-token-text">{token.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
+        <button
+          type="button"
+          className="btn-soft"
+          style={{ minHeight: 48 }}
+          onClick={onSwapCoaster}
+        >
+          <RefreshCw size={15} strokeWidth={2} aria-hidden="true" />
+          <span>Another idea</span>
+        </button>
+      </div>
     </section>
   );
 };

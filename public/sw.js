@@ -1,4 +1,4 @@
-const CACHE_NAME = 'you-and-me-shell-v5';
+const CACHE_NAME = 'you-and-me-shell-v6';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
