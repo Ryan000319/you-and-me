@@ -3,11 +3,6 @@ import {
   X,
   ExternalLink,
   ShieldCheck,
-  MapPin,
-  Bookmark,
-  Music2,
-  Camera,
-  Globe,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -20,7 +15,6 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react';
-import { SOCIAL_SOURCE_META } from '../data/seedData';
 import {
   PROVIDER_META,
   fetchProviderModels,
@@ -42,7 +36,6 @@ import type {
   AiProviderKey,
   AppSettings,
   FontPairingKey,
-  SocialSourceKey,
   ThemeKey,
 } from '../types';
 
@@ -61,25 +54,17 @@ interface ConnectionTestState {
   latencyMs?: number;
 }
 
-const SOCIAL_KEYS: SocialSourceKey[] = ['maps', 'xhs', 'tiktok', 'instagram', 'facebook'];
-
-function renderSocialIcon(key: SocialSourceKey) {
-  if (key === 'maps') return <MapPin size={16} strokeWidth={1.85} />;
-  if (key === 'xhs') return <Bookmark size={16} strokeWidth={1.85} />;
-  if (key === 'tiktok') return <Music2 size={16} strokeWidth={1.85} />;
-  if (key === 'instagram') return <Camera size={16} strokeWidth={1.85} />;
-  return <Globe size={16} strokeWidth={1.85} />;
-}
-
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
-  initialTab = 'apps',
+  initialTab = 'ai',
   onUpdateSettings,
   onSyncModeChange,
   onToast,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'apps' | 'ai' | 'style'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'ai' | 'style'>(
+    initialTab === 'style' ? 'style' : 'ai'
+  );
   const [providerTests, setProviderTests] = useState<
     Partial<Record<AiProviderKey, ConnectionTestState>>
   >({});
@@ -106,18 +91,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [fbTestState, setFbTestState] = useState<ConnectionTestState>({ status: 'idle' });
 
   useEffect(() => {
-    setActiveTab(initialTab);
+    setActiveTab(initialTab === 'style' ? 'style' : 'ai');
   }, [initialTab]);
-
-  const toggleSocial = (key: SocialSourceKey, checked: boolean) => {
-    onUpdateSettings({
-      ...settings,
-      enabledSocialApps: {
-        ...settings.enabledSocialApps,
-        [key]: checked,
-      },
-    });
-  };
 
   const setProviderKey = (provider: AiProviderKey, value: string) => {
     const trimmed = value.trim();
@@ -313,10 +288,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="modal-head">
           <div>
             <h2 id="settingsModalTitle" className="modal-title">
-              Connections &amp; Taste Settings
+              Pocket Game Master &amp; Studio Settings
             </h2>
             <p className="modal-sub">
-              Control which social apps power your Discovery Flow and connect your free Google Gemini key.
+              Connect an optional free Google Gemini key to deal custom neighborhood decks, tune themes, or enable 2-phone live sync.
             </p>
           </div>
           <button
@@ -334,20 +309,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'apps'}
-              className={`seg-btn${activeTab === 'apps' ? ' is-active' : ''}`}
-              onClick={() => setActiveTab('apps')}
-            >
-              Quick Lookup Apps
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={activeTab === 'ai'}
               className={`seg-btn${activeTab === 'ai' ? ' is-active' : ''}`}
               onClick={() => setActiveTab('ai')}
             >
-              Google AI
+              Game Master &amp; Sync
             </button>
             <button
               type="button"
@@ -362,51 +328,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="modal-body">
-          {activeTab === 'apps' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <p style={{ fontSize: 14.5, color: 'var(--ink-secondary)' }}>
-                No social media sign-in or password is needed. Choose which 1-tap lookup buttons appear on your map spot cards to inspect extra photos and reviews on Google Maps, TikTok, Xiaohongshu, Instagram, or Facebook.
-              </p>
-              <div className="settings-grid-2">
-                {SOCIAL_KEYS.map((key) => {
-                  const meta = SOCIAL_SOURCE_META[key];
-                  const enabled = settings.enabledSocialApps[key];
-                  return (
-                    <div key={key} className={`settings-card${enabled ? ' is-active' : ''}`}>
-                      <div className="settings-card-row">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                          <span
-                            className="collectible-icon"
-                            style={{ width: 34, height: 34, borderRadius: 11 }}
-                          >
-                            {renderSocialIcon(key)}
-                          </span>
-                          <div>
-                            <div style={{ fontWeight: 700, fontSize: 15 }}>{meta.name}</div>
-                            <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                              {enabled ? 'Shown on spot cards' : 'Hidden'}
-                            </div>
-                          </div>
-                        </div>
-                        <label className="toggle-switch" aria-label={`Toggle ${meta.name}`}>
-                          <input
-                            type="checkbox"
-                            checked={enabled}
-                            onChange={(e) => toggleSocial(key, e.target.checked)}
-                          />
-                          <span className="toggle-track" />
-                        </label>
-                      </div>
-                      <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                        {meta.subtitle}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
           {activeTab === 'ai' && (() => {
             const geminiMeta = PROVIDER_META.gemini;
             const isGeminiActive = settings.activeProvider === 'gemini';

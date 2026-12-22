@@ -1,46 +1,81 @@
 import React, { useState } from 'react';
-import { Plus, SlidersHorizontal, Heart, Award, Trash2 } from 'lucide-react';
-import type { AiProviderKey, DateThread, Place } from '../types';
+import {
+  Plus,
+  SlidersHorizontal,
+  Award,
+  Camera,
+  Check,
+  Lock,
+  Sparkles,
+  UserPlus,
+  Trophy,
+} from 'lucide-react';
+import {
+  BINGO_BOARD_SQUARES,
+  GAME_DECK_META,
+  checkBingoLines,
+} from '../data/gameDecks';
+import { buildEsriAerialTileUrl } from '../services/photoVault';
+import type {
+  AiProviderKey,
+  BingoSquareId,
+  GameDeckKey,
+  PolaroidMemory,
+} from '../types';
 
 interface HistorySidebarProps {
-  threads: DateThread[];
-  activeThreadId: string;
-  places: Place[];
+  activeDeck: GameDeckKey;
+  unlockedDecks: GameDeckKey[];
+  stampedBingoIds: BingoSquareId[];
+  memories: PolaroidMemory[];
   activeProvider: AiProviderKey;
-  onSelectThread: (threadId: string) => void;
-  onNewThread: () => void;
-  onDeleteThread?: (threadId: string) => void;
-  onFocusPlace: (placeId: string) => void;
+  partnerName: string;
+  onSelectDeck: (deck: GameDeckKey) => void;
+  onNewRound: () => void;
+  onToggleBingoSquare: (id: BingoSquareId) => void;
+  onSelectMemory: (memory: PolaroidMemory) => void;
+  onOpenNewPolaroid: () => void;
+  onOpenInviteTable: () => void;
   onOpenSettings: () => void;
 }
 
 const PROVIDER_SHORT: Record<AiProviderKey, string> = {
-  demo: 'Live Map Search',
-  gemini: 'Google Gemini',
+  demo: 'Pocket Game Master',
+  gemini: 'Gemini Game Master',
   openrouter: 'OpenRouter',
   openai: 'ChatGPT',
   anthropic: 'Claude',
   ollama: 'Ollama',
 };
 
+const VAULT_DECKS: GameDeckKey[] = [
+  'cozy-15',
+  'golden-hour',
+  'rainy-sanctuary',
+  'late-sweet',
+];
+
 export const HistorySidebar: React.FC<HistorySidebarProps> = ({
-  threads,
-  activeThreadId,
-  places,
+  activeDeck,
+  unlockedDecks,
+  stampedBingoIds,
+  memories,
   activeProvider,
-  onSelectThread,
-  onNewThread,
-  onDeleteThread,
-  onFocusPlace,
+  partnerName,
+  onSelectDeck,
+  onNewRound,
+  onToggleBingoSquare,
+  onSelectMemory,
+  onOpenNewPolaroid,
+  onOpenInviteTable,
   onOpenSettings,
 }) => {
-  const [activeTab, setActiveTab] = useState<'chats' | 'saved' | 'passport'>('chats');
-
-  const savedPlaces = places.filter((p) => p.saved);
-  const stampedPlaces = places.filter((p) => p.visitedStamp);
+  const [activeTab, setActiveTab] = useState<'play' | 'bingo' | 'album'>('play');
+  const bingoProgress = checkBingoLines(stampedBingoIds);
+  const stampedSet = new Set(stampedBingoIds);
 
   return (
-    <aside className="pane pane-sidebar" aria-label="You and Me Navigation">
+    <aside className="pane pane-sidebar" aria-label="Couple Vault Navigation">
       {/* Clean Top Brand Row */}
       <div className="sidebar-brand-row">
         <div className="brand-lockup">
@@ -53,199 +88,228 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               className="brand-emblem-img"
             />
           </div>
-          <span className="brand-wordmark">You &amp; Me</span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <span className="brand-wordmark">You &amp; Me</span>
+            <span
+              className="tabular"
+              style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink-secondary)' }}
+            >
+              You &amp; {partnerName || 'Maya'} · {memories.length}{' '}
+              {memories.length === 1 ? 'Date' : 'Dates'} Made
+            </span>
+          </div>
         </div>
 
         <button
           type="button"
           className="new-chat-icon-btn"
-          onClick={() => {
-            setActiveTab('chats');
-            onNewThread();
-          }}
-          title="New Date Idea"
-          aria-label="New Date Idea"
+          onClick={onNewRound}
+          title="Deal New Round"
+          aria-label="Deal New Round"
         >
           <Plus size={18} strokeWidth={2.1} />
         </button>
       </div>
 
-      {/* Single Clean Segmented Tab Row: Chats | Saved | Passport */}
+      {/* Segmented Couple Vault Tabs: Play | Bingo | Album */}
       <div className="sidebar-tabs-wrap">
-        <div className="sidebar-tabs" role="tablist" aria-label="Sidebar Views">
+        <div className="sidebar-tabs" role="tablist" aria-label="Couple Vault Views">
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'chats'}
-            className={`sidebar-tab-btn${activeTab === 'chats' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('chats')}
+            aria-selected={activeTab === 'play'}
+            className={`sidebar-tab-btn${activeTab === 'play' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('play')}
           >
-            Chats
+            Play
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'saved'}
-            className={`sidebar-tab-btn${activeTab === 'saved' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('saved')}
+            aria-selected={activeTab === 'bingo'}
+            className={`sidebar-tab-btn${activeTab === 'bingo' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('bingo')}
           >
-            <span>Saved</span>
-            {savedPlaces.length > 0 && (
-              <span className="tabular" style={{ opacity: 0.75 }}>
-                {savedPlaces.length}
-              </span>
-            )}
+            <span>Bingo</span>
+            <span className="tabular" style={{ opacity: 0.78 }}>
+              {stampedBingoIds.length}/9
+            </span>
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={activeTab === 'passport'}
-            className={`sidebar-tab-btn${activeTab === 'passport' ? ' is-active' : ''}`}
-            onClick={() => setActiveTab('passport')}
+            aria-selected={activeTab === 'album'}
+            className={`sidebar-tab-btn${activeTab === 'album' ? ' is-active' : ''}`}
+            onClick={() => setActiveTab('album')}
           >
-            <span>Passport</span>
-            {stampedPlaces.length > 0 && (
-              <span className="tabular" style={{ opacity: 0.75 }}>
-                {stampedPlaces.length}
+            <span>Album</span>
+            {memories.length > 0 && (
+              <span className="tabular" style={{ opacity: 0.78 }}>
+                {memories.length}
               </span>
             )}
           </button>
         </div>
       </div>
 
-      {/* Active Tab List */}
-      <div className="thread-list" role="list">
-        {activeTab === 'chats' &&
-          threads.map((t) => {
-            const isActive = t.id === activeThreadId;
-            return (
-              <div
-                key={t.id}
-                role="button"
-                tabIndex={0}
-                className={`thread-item${isActive ? ' is-active' : ''}`}
-                onClick={() => onSelectThread(t.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectThread(t.id);
-                  }
-                }}
-              >
-                <div className="thread-top">
-                  <span className="thread-title">{t.title}</span>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
-                    <span className="thread-time tabular">{t.updatedAt}</span>
-                    {onDeleteThread && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteThread(t.id);
-                        }}
-                        aria-label={`Delete ${t.title}`}
-                        title="Delete chat"
-                        style={{
-                          width: 22,
-                          height: 22,
-                          borderRadius: 6,
-                          border: 'none',
-                          background: 'transparent',
-                          color: 'var(--ink-tertiary)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <Trash2 size={13} strokeWidth={1.9} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <span className="thread-sub">{t.subtitle}</span>
-              </div>
-            );
-          })}
+      {/* Active Vault Tab Content */}
+      <div className="thread-list" role="region" aria-label="Couple Vault Content">
+        {activeTab === 'play' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <button
+              type="button"
+              className="btn-soft is-accent"
+              style={{ width: '100%', height: 37, fontSize: 13.5 }}
+              onClick={onOpenInviteTable}
+            >
+              <UserPlus size={15} strokeWidth={2} style={{ color: 'var(--accent)' }} />
+              <span>Sync Live Table with {partnerName || 'Maya'}</span>
+            </button>
 
-        {activeTab === 'saved' && (
-          <>
-            {savedPlaces.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="thread-item"
-                onClick={() => onFocusPlace(p.id)}
-              >
-                <div className="thread-top">
-                  <span className="thread-title">{p.name}</span>
-                  <span
-                    className="tabular"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                      fontSize: 13.5,
-                      fontWeight: 700,
-                      color: 'var(--accent)',
-                    }}
-                  >
-                    <Heart size={13} fill="currentColor" strokeWidth={1.8} />
-                    {p.hasRealRating && p.rating > 0 ? p.rating.toFixed(1) : 'Saved'}
-                  </span>
-                </div>
-                <span className="thread-sub">
-                  {p.neighborhood} · {p.priceLevel} · {p.walkMins} min walk
-                </span>
-              </button>
-            ))}
-            {savedPlaces.length === 0 && (
-              <p style={{ padding: '12px 8px', fontSize: 14, color: 'var(--ink-secondary)' }}>
-                Tap the heart on any spot card to save places together.
-              </p>
-            )}
-          </>
+            <div className="field-label" style={{ marginTop: 4, marginBottom: 0 }}>
+              Deck Vault
+            </div>
+
+            {VAULT_DECKS.map((deckKey) => {
+              const meta = GAME_DECK_META[deckKey];
+              const unlocked = unlockedDecks.includes(deckKey);
+              const isActive = activeDeck === deckKey;
+              return (
+                <button
+                  key={deckKey}
+                  type="button"
+                  className={`thread-item${isActive ? ' is-active' : ''}`}
+                  onClick={() => onSelectDeck(deckKey)}
+                >
+                  <div className="thread-top">
+                    <span
+                      className="thread-title"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      {!unlocked && <Lock size={13} strokeWidth={2.2} />}
+                      <span>{meta.title}</span>
+                    </span>
+                    <span className="thread-time tabular">
+                      {unlocked ? (isActive ? 'Active' : 'Ready') : meta.badge}
+                    </span>
+                  </div>
+                  <span className="thread-sub">{meta.subtitle}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
 
-        {activeTab === 'passport' && (
-          <>
-            <div className="passport-summary-pill">
+        {activeTab === 'bingo' && (
+          <div className="bingo-board-wrap">
+            <div className="bingo-meta-pill">
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Award size={16} strokeWidth={2} />
-                <span>Foodie Passport</span>
+                <Award size={15} strokeWidth={2.1} />
+                <span>3x3 Couple Bingo</span>
               </span>
               <span className="tabular">
-                {stampedPlaces.length}/{places.length} stamped
+                {bingoProgress.completedLines}{' '}
+                {bingoProgress.completedLines === 1 ? 'line' : 'lines'}
               </span>
             </div>
 
-            {stampedPlaces.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className="thread-item"
-                onClick={() => onFocusPlace(p.id)}
-              >
-                <div className="thread-top">
-                  <span className="thread-title">{p.name}</span>
-                  <span
-                    className="tabular"
-                    style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--secondary)' }}
+            <p style={{ fontSize: 12.5, color: 'var(--ink-secondary)', padding: '0 2px' }}>
+              No streaks, no expiry. Complete 1 row, column, or diagonal to unlock Rainy Sanctuary; 2 lines unlock Late-Night Sweet Tooth.
+            </p>
+
+            <div className="bingo-grid-3x3" role="grid" aria-label="3 by 3 Couple Bingo Board">
+              {BINGO_BOARD_SQUARES.map((sq) => {
+                const stamped = stampedSet.has(sq.id);
+                return (
+                  <button
+                    key={sq.id}
+                    type="button"
+                    className={`bingo-square${stamped ? ' is-stamped' : ''}`}
+                    aria-pressed={stamped}
+                    title={`${sq.title}: ${sq.subtitle}`}
+                    onClick={() => onToggleBingoSquare(sq.id)}
                   >
-                    Stamped
-                  </span>
-                </div>
-                <span className="thread-sub">
-                  {p.neighborhood} · {p.city}
-                </span>
-              </button>
-            ))}
-            {stampedPlaces.length === 0 && (
-              <p style={{ padding: '10px 8px', fontSize: 14, color: 'var(--ink-secondary)' }}>
-                Mark spots you visit together to collect keepsake passport stamps.
+                    {stamped ? (
+                      <span className="bingo-stamp-seal" aria-hidden="true">
+                        <Check size={13} strokeWidth={2.8} />
+                      </span>
+                    ) : (
+                      <Sparkles
+                        size={14}
+                        strokeWidth={1.8}
+                        style={{ color: 'var(--ink-tertiary)' }}
+                      />
+                    )}
+                    <span className="bingo-square-title">{sq.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'album' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ width: '100%', height: 37, fontSize: 13.5 }}
+              onClick={onOpenNewPolaroid}
+            >
+              <Camera size={15} strokeWidth={2} />
+              <span>Stamp New Polaroid</span>
+            </button>
+
+            {memories.length === 0 ? (
+              <p style={{ padding: '10px 6px', fontSize: 13.5, color: 'var(--ink-secondary)' }}>
+                Your private 3D Polaroid Atlas starts here. Finish a date or stamp your favorite memory to pin it on the map.
               </p>
+            ) : (
+              memories.map((mem, idx) => {
+                const thumb =
+                  mem.photoDataUrl ||
+                  mem.aerialFallbackUrl ||
+                  buildEsriAerialTileUrl(mem.lat, mem.lng, 16);
+                return (
+                  <button
+                    key={mem.id}
+                    type="button"
+                    className="album-polaroid-item"
+                    onClick={() => onSelectMemory(mem)}
+                  >
+                    <img
+                      src={thumb}
+                      alt={mem.venueName}
+                      width={52}
+                      height={52}
+                      className="album-polaroid-thumb"
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="thread-top">
+                        <span className="thread-title">{mem.venueName}</span>
+                        <span
+                          className="tabular"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 3,
+                            fontSize: 12,
+                            fontWeight: 700,
+                            color: 'var(--accent)',
+                          }}
+                        >
+                          {idx === 0 && <Trophy size={12} strokeWidth={2.2} />}#{idx + 1}
+                        </span>
+                      </div>
+                      <span className="thread-sub">
+                        {mem.neighborhood} · {mem.dateISO}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
             )}
-          </>
+          </div>
         )}
       </div>
 

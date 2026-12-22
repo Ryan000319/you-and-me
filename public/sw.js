@@ -1,13 +1,9 @@
-const CACHE_NAME = 'you-and-me-shell-v4';
+const CACHE_NAME = 'you-and-me-shell-v5';
 const APP_SHELL = [
   '/',
   '/manifest.webmanifest',
   '/images/brand-emblem.png',
   '/images/date-seal.png',
-  '/images/foods/matcha.jpg',
-  '/images/foods/ramen.jpg',
-  '/images/foods/pasta.jpg',
-  '/images/foods/bistro.jpg',
 ];
 
 self.addEventListener('install', (event) => {

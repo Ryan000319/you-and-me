@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { X, Copy, CalendarPlus, Check, ExternalLink } from 'lucide-react';
+import { X, Copy, CalendarPlus, Check, ExternalLink, Lock, Sparkles, Shirt } from 'lucide-react';
 import type { DateInvitePayload, FontPairingKey, Place, ThemeKey } from '../types';
 import { downloadDateInviteIcs } from '../utils/ics';
 import { buildInviteShareUrl } from '../utils/inviteUrl';
-import { PlacePhoto } from './PlacePhoto';
+import { buildEsriAerialTileUrl } from './PlacePhoto';
 
 interface DateInviteModalProps {
   places: Place[];
@@ -57,6 +57,12 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
   const [personalNote, setPersonalNote] = useState(
     'Thought we could unwind by the canal and walk over for stone-milled matcha afterward.'
   );
+  const [isMystery, setIsMystery] = useState(true);
+  const [clueText, setClueText] = useState(
+    'Follow the warm roasted aroma near the corner window — tap the wax seal once we meet.'
+  );
+  const [dressVibe, setDressVibe] = useState('Cozy knit & comfy walking shoes');
+  const [plotTwist, setPlotTwist] = useState('Dessert Comes First');
   const [rsvpStatus, setRsvpStatus] = useState<'pending' | 'accepted' | 'reschedule'>('pending');
 
   const venue = useMemo(
@@ -75,7 +81,7 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
       address: venue.address,
       lat: venue.lat,
       lng: venue.lng,
-      image: venue.image,
+      image: buildEsriAerialTileUrl(venue.lat, venue.lng, 16),
       rating: venue.rating,
       priceLevel: venue.priceLevel,
       hostName: 'You',
@@ -87,8 +93,26 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
       theme,
       fontPairing,
       rsvpStatus,
+      isMystery,
+      clueText: isMystery ? clueText.trim() || 'Follow the warm evening glow.' : undefined,
+      dressVibe: isMystery ? dressVibe.trim() || 'Cozy casual' : undefined,
+      plotTwist: plotTwist.trim() || undefined,
     };
-  }, [venue, guestName, dateISO, time24, vibeTag, personalNote, theme, fontPairing, rsvpStatus]);
+  }, [
+    venue,
+    guestName,
+    dateISO,
+    time24,
+    vibeTag,
+    personalNote,
+    theme,
+    fontPairing,
+    rsvpStatus,
+    isMystery,
+    clueText,
+    dressVibe,
+    plotTwist,
+  ]);
 
   const shareUrl = useMemo(() => (payload ? buildInviteShareUrl(payload) : ''), [payload]);
   const { dateStr, timeStr } = formatDateLabel(dateISO, time24);
@@ -267,6 +291,77 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                 </div>
               </div>
 
+              <div
+                className="settings-card"
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 14.5, display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <Lock size={14} strokeWidth={2.1} style={{ color: 'var(--accent)' }} />
+                    <span>Mystery Wax Seal</span>
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+                    Hide venue name behind clues until they tap the wax seal
+                  </div>
+                </div>
+                <label className="toggle-switch" aria-label="Enable Mystery Wax Seal">
+                  <input
+                    type="checkbox"
+                    checked={isMystery}
+                    onChange={(e) => setIsMystery(e.target.checked)}
+                  />
+                  <span className="toggle-track" />
+                </label>
+              </div>
+
+              {isMystery && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div>
+                    <label className="field-label" htmlFor="invClue">
+                      Mystery Clue
+                    </label>
+                    <input
+                      id="invClue"
+                      className="cute-input"
+                      type="text"
+                      value={clueText}
+                      onChange={(e) => setClueText(e.target.value)}
+                      placeholder="Hint: Warm lanterns & roasted sesame..."
+                    />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                    <div>
+                      <label className="field-label" htmlFor="invDress">
+                        Dress Vibe
+                      </label>
+                      <input
+                        id="invDress"
+                        className="cute-input"
+                        type="text"
+                        value={dressVibe}
+                        onChange={(e) => setDressVibe(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="invTwist">
+                        Plot Twist Stamp
+                      </label>
+                      <input
+                        id="invTwist"
+                        className="cute-input"
+                        type="text"
+                        value={plotTwist}
+                        onChange={(e) => setPlotTwist(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="field-label" htmlFor="invNote">
                   Little Note
@@ -311,10 +406,22 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                   </span>
                 </div>
 
-                <div className="stationery-photo-wrap">
-                  {venue ? (
-                    <PlacePhoto place={venue} size="card" className="stationery-photo" />
-                  ) : null}
+                <div className="stationery-photo-wrap" style={{ position: 'relative' }}>
+                  <img
+                    src={buildEsriAerialTileUrl(venue.lat, venue.lng, 16)}
+                    alt={isMystery ? 'Frosted mystery neighborhood preview' : `Aerial map of ${venue.name}`}
+                    width={420}
+                    height={150}
+                    className={`stationery-photo${isMystery ? ' is-frosted' : ''}`}
+                  />
+                  {isMystery && (
+                    <div className="mystery-cloud-overlay">
+                      <span className="mystery-cloud-pill">
+                        <Lock size={12} strokeWidth={2.2} />
+                        <span>Wax-Sealed Mystery Destination</span>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="stationery-body">
@@ -328,7 +435,7 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                   >
                     <div style={{ minWidth: 0 }}>
                       <h3 className="place-card-title" style={{ fontSize: 22 }}>
-                        {venue.name}
+                        {isMystery ? 'Wax-Sealed Mystery Spot' : venue.name}
                       </h3>
                       <div style={{ fontSize: 14.5, color: 'var(--ink-secondary)' }}>
                         Invitation for {guestName.trim() || 'Maya'}
@@ -342,10 +449,29 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                       <img
                         src="/images/date-seal.png"
                         alt="You and Me wax seal"
+                        width={58}
+                        height={58}
                         className="wax-seal-img"
                       />
                     </div>
                   </div>
+
+                  {isMystery && (
+                    <div className="mystery-clue-box" style={{ marginTop: 2 }}>
+                      <div className="mystery-clue-kicker">Envelope Clue</div>
+                      <p className="mystery-clue-quote">"{clueText}"</p>
+                      <div className="mystery-dress-row">
+                        <Shirt size={13} strokeWidth={2} />
+                        <span>Dress vibe: {dressVibe}</span>
+                      </div>
+                      {plotTwist.trim() && (
+                        <div className="mystery-twist-tag">
+                          <Sparkles size={12} strokeWidth={2} />
+                          <span>Twist: {plotTwist}</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   <div className="stationery-meta-grid tabular">
                     <div>

@@ -1,16 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, Heart, SlidersHorizontal, X } from 'lucide-react';
+import { Menu, SlidersHorizontal, X, Award, Camera, Sparkles } from 'lucide-react';
 import {
-  DEFAULT_MIDPOINT,
-  SURPRISE_US_PROMPTS,
-  createCleanWelcomeThread,
-} from './data/seedData';
+  BINGO_BOARD_SQUARES,
+  GAME_DECK_META,
+  checkBingoLines,
+  dealLocalDraftHand,
+} from './data/gameDecks';
+import { DEFAULT_MIDPOINT } from './data/seedData';
 import type { ActiveLocationContext } from './services/aiService';
-import {
-  detectPastedSocialUrl,
-  handleOpenRouterCallback,
-  runDiscoveryQuery,
-} from './services/aiService';
+import { dealCustomGameDeck, handleOpenRouterCallback } from './services/aiService';
 import {
   checkGeolocationPermission,
   createMidpointAroundArea,
@@ -21,44 +19,55 @@ import {
   reverseGeocode,
 } from './services/geocoding';
 import {
+  buildEsriAerialTileUrl,
+  deletePolaroidMemory,
+  loadPolaroidMemories,
+  savePolaroidMemory,
+} from './services/photoVault';
+import {
   createSharedRoom,
   getSyncMode,
   joinSharedRoom,
   leaveSharedRoom,
-  pushRoomMessage,
   syncRoomMapState,
   type RoomStateSnapshot,
   type SyncMode,
 } from './services/roomSync';
 import {
   loadCustomPlaces,
-  loadSavedPlaceIds,
   loadSettings,
   loadThreads,
-  loadVisitedStampIds,
   saveCustomPlaces,
-  saveSavedPlaceIds,
   saveSettings,
   saveThreads,
-  saveVisitedStampIds,
 } from './services/storage';
 import type {
   AppSettings,
-  ChatMessage,
-  CravingMixerInput,
+  BingoSquareId,
   DateInvitePayload,
   DateThread,
-  DiscoveryTrace,
+  DealtDraftCard,
+  GameDeckKey,
+  GameStageMode,
+  MysteryTrailStop,
   Place,
-  SocialSourceKey,
+  PlayerDraftTurn,
+  PolaroidMemory,
   ThemeKey,
 } from './types';
-import { parseInviteFromSearch, parseTableFromSearch } from './utils/inviteUrl';
+import {
+  parseInviteFromSearch,
+  parsePlayFromSearch,
+  parseTableFromSearch,
+} from './utils/inviteUrl';
 import { DynamicIsland } from './components/DynamicIsland';
 import { HistorySidebar } from './components/HistorySidebar';
 import { MapCanvas } from './components/MapCanvas';
-import { PlaceCard } from './components/PlaceCard';
-import { ChatPane } from './components/ChatPane';
+import { GameTablePane, type ActiveMatchOutcome } from './components/GameTablePane';
+import {
+  PolaroidPassportModal,
+  type PolaroidDraftSeed,
+} from './components/PolaroidPassportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { InviteTableModal } from './components/InviteTableModal';
 import { DateInviteModal } from './components/DateInviteModal';
@@ -70,13 +79,62 @@ const THEME_COLORS: Record<ThemeKey, string> = {
   lavender: '#251D36',
 };
 
-function nowTimeLabel(): string {
-  const d = new Date();
-  const h = d.getHours();
-  const m = String(d.getMinutes()).padStart(2, '0');
-  const suf = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${m} ${suf}`;
+const BINGO_STORAGE_KEY = 'you_and_me.v1.bingo_stamps';
+
+function loadStampedBingoIds(): BingoSquareId[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(BINGO_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid = new Set(BINGO_BOARD_SQUARES.map((sq) => sq.id));
+    return parsed.filter((id): id is BingoSquareId => valid.has(id as BingoSquareId));
+  } catch {
+    return [];
+  }
+}
+
+function saveStampedBingoIds(ids: BingoSquareId[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(BINGO_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // Ignore private-mode storage errors
+  }
+}
+
+function cardToMapPlace(card: DealtDraftCard): Place {
+  return {
+    id: card.id,
+    name: card.venueName,
+    neighborhood: card.neighborhood,
+    city: card.city,
+    address: card.address,
+    lat: card.lat,
+    lng: card.lng,
+    rating: 4.8,
+    reviewCount: 0,
+    priceLevel: (['$', '$$', '$$$', '$$$$'].includes(card.budgetLabel)
+      ? card.budgetLabel
+      : '$$') as Place['priceLevel'],
+    walkMins: card.walkMinsYou,
+    openUntil: '22:30',
+    category: card.category,
+    image: card.aerialImage || buildEsriAerialTileUrl(card.lat, card.lng, 16),
+    quote: card.subtitle,
+    specialties: [card.title],
+    vibeTags: [card.dressVibe],
+    matchScore: 96,
+    consensusCount: 2,
+    socialProofs: {
+      maps: { label: '', snippet: '' },
+      xhs: { label: '', snippet: '' },
+      tiktok: { label: '', snippet: '' },
+      instagram: { label: '', snippet: '' },
+      facebook: { label: '', snippet: '' },
+    },
+  };
 }
 
 export const App: React.FC = () => {
@@ -87,13 +145,9 @@ export const App: React.FC = () => {
 
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [threads, setThreads] = useState<DateThread[]>(() => loadThreads());
-  const [activeThreadId, setActiveThreadId] = useState<string>(
-    () => loadThreads()[0]?.id || 'thread-welcome'
-  );
   const [customPlaces, setCustomPlaces] = useState<Place[]>(() => loadCustomPlaces());
-  const [savedPlaceIds, setSavedPlaceIds] = useState<string[]>(() => loadSavedPlaceIds());
-  const [visitedStampIds, setVisitedStampIds] = useState<string[]>(() => loadVisitedStampIds());
 
+  // Location & Map Board state
   const [activeLocation, setActiveLocation] = useState<ActiveLocationContext>({
     label: 'Locating...',
     city: '',
@@ -108,40 +162,59 @@ export const App: React.FC = () => {
   const [locationNotice, setLocationNotice] = useState<string | null>(null);
   const [pinDropMode, setPinDropMode] = useState(false);
 
+  // Couple Date Game state
+  const [stageMode, setStageMode] = useState<GameStageMode>('draft');
+  const [activeDeck, setActiveDeck] = useState<GameDeckKey>('cozy-15');
+  const [deckSeed, setDeckSeed] = useState<number>(() => 104729);
+  const [customDealtCards, setCustomDealtCards] = useState<DealtDraftCard[] | null>(null);
+  const [isDealingCustom, setIsDealingCustom] = useState(false);
+  const [selectedCardId, setSelectedCardId] = useState<string | undefined>(undefined);
+
+  const [turn1, setTurn1] = useState<PlayerDraftTurn | null>(null);
+  const [turn2, setTurn2] = useState<PlayerDraftTurn | null>(null);
+  const [matchOutcome, setMatchOutcome] = useState<ActiveMatchOutcome | null>(null);
+  const [mysteryStops, setMysteryStops] = useState<MysteryTrailStop[]>([]);
+  const [activeTwistLabel, setActiveTwistLabel] = useState<string | undefined>(undefined);
+
+  // Polaroid Passport & 3x3 Evergreen Bingo state
+  const [memories, setMemories] = useState<PolaroidMemory[]>([]);
+  const [stampedBingoIds, setStampedBingoIds] = useState<BingoSquareId[]>(() =>
+    loadStampedBingoIds()
+  );
+  const [polaroidSeed, setPolaroidSeed] = useState<PolaroidDraftSeed | null>(null);
+
+  // Workspace, Room Sync & Modals
   const [viewMode, setViewMode] = useState<'desktop' | 'mobile'>('desktop');
-  const [savedOnly, setSavedOnly] = useState(false);
-  const [desktopCardHidden, setDesktopCardHidden] = useState(false);
-  const [liveTrace, setLiveTrace] = useState<DiscoveryTrace | null>(null);
-  const [isBusy, setIsBusy] = useState(false);
+  const [iosTab, setIosTab] = useState<'game' | 'vault'>('game');
+  const [iosSheetState, setIosSheetState] = useState<'peek' | 'half' | 'full'>('half');
+  const [iosDrawerOpen, setIosDrawerOpen] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'apps' | 'ai' | 'style'>('apps');
+  const [settingsTab, setSettingsTab] = useState<'apps' | 'ai' | 'style'>('ai');
   const [inviteTableOpen, setInviteTableOpen] = useState(false);
   const [dateInvitePlaceId, setDateInvitePlaceId] = useState<string | null>(null);
 
   const [syncMode, setSyncMode] = useState<SyncMode>(() => getSyncMode());
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [roomParticipants, setRoomParticipants] = useState<string[]>(['You']);
-
-  const [iosTab, setIosTab] = useState<'place' | 'chat'>('place');
-  const [iosSheetState, setIosSheetState] = useState<'peek' | 'half' | 'full'>('half');
-  const [iosDrawerOpen, setIosDrawerOpen] = useState(false);
+  const [partnerJoined, setPartnerJoined] = useState(false);
+  const [partnerName, setPartnerName] = useState('Maya');
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const surpriseIdxRef = useRef(0);
   const activeRoomIdRef = useRef<string | null>(null);
   activeRoomIdRef.current = activeRoomId;
-
-  const openSettings = useCallback((tab: 'apps' | 'ai' | 'style' = 'apps') => {
-    setSettingsTab(tab);
-    setSettingsOpen(true);
-  }, []);
+  const playParamConsumedRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 4200);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2800);
+  }, []);
+
+  const openSettings = useCallback((tab: 'apps' | 'ai' | 'style' = 'ai') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
   }, []);
 
   // Sync theme, font pairing, and meta theme-color onto <html>
@@ -156,103 +229,244 @@ export const App: React.FC = () => {
     }
   }, [settings.theme, settings.fontPairing, standaloneInvite]);
 
-  // Persist to localStorage
+  // Persist local settings, discovered OSM places, and Bingo stamps
   useEffect(() => saveSettings(settings), [settings]);
   useEffect(() => saveThreads(threads), [threads]);
   useEffect(() => saveCustomPlaces(customPlaces), [customPlaces]);
-  useEffect(() => saveSavedPlaceIds(savedPlaceIds), [savedPlaceIds]);
-  useEffect(() => saveVisitedStampIds(visitedStampIds), [visitedStampIds]);
+  useEffect(() => saveStampedBingoIds(stampedBingoIds), [stampedBingoIds]);
 
-  // Global Escape key listener for active modals and iOS drawer
+  // Load IndexedDB Polaroid Passport memories on mount
   useEffect(() => {
-    if (!dateInvitePlaceId && !inviteTableOpen && !settingsOpen && !iosDrawerOpen) {
+    let mounted = true;
+    loadPolaroidMemories('canon')
+      .then((list) => {
+        if (mounted) setMemories(list);
+      })
+      .catch(() => {});
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Global Escape key listener for active modals/drawers
+  useEffect(() => {
+    if (
+      !polaroidSeed &&
+      !dateInvitePlaceId &&
+      !inviteTableOpen &&
+      !settingsOpen &&
+      !iosDrawerOpen
+    ) {
       return;
     }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (dateInvitePlaceId) {
-        setDateInvitePlaceId(null);
-      } else if (inviteTableOpen) {
-        setInviteTableOpen(false);
-      } else if (settingsOpen) {
-        setSettingsOpen(false);
-      } else if (iosDrawerOpen) {
-        setIosDrawerOpen(false);
-      }
+      if (polaroidSeed) setPolaroidSeed(null);
+      else if (dateInvitePlaceId) setDateInvitePlaceId(null);
+      else if (inviteTableOpen) setInviteTableOpen(false);
+      else if (settingsOpen) setSettingsOpen(false);
+      else if (iosDrawerOpen) setIosDrawerOpen(false);
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [dateInvitePlaceId, inviteTableOpen, settingsOpen, iosDrawerOpen]);
+  }, [polaroidSeed, dateInvitePlaceId, inviteTableOpen, settingsOpen, iosDrawerOpen]);
 
-  // Apply incoming shared-table snapshot (BroadcastChannel or Firebase Spark)
+  // Compute unlocked decks from 3x3 Evergreen Bingo lines
+  const unlockedDecks = useMemo<GameDeckKey[]>(() => {
+    const base: GameDeckKey[] = ['cozy-15', 'golden-hour', 'custom-ai'];
+    const { unlockedDecks: earned } = checkBingoLines(stampedBingoIds);
+    return Array.from(new Set([...base, ...earned]));
+  }, [stampedBingoIds]);
+
+  const earnBingoTags = useCallback(
+    (tags: BingoSquareId[]) => {
+      if (tags.length === 0) return;
+      setStampedBingoIds((prev) => {
+        const beforeLines = checkBingoLines(prev).completedLines;
+        const merged = Array.from(new Set([...prev, ...tags]));
+        if (merged.length === prev.length) return prev;
+        const after = checkBingoLines(merged);
+        if (after.completedLines > beforeLines) {
+          showToast(
+            after.completedLines >= 2
+              ? 'Bingo Line Complete! Unlocked Late-Night Sweet Tooth deck.'
+              : 'Bingo Line Complete! Unlocked Rainy Sanctuary deck.'
+          );
+        }
+        return merged;
+      });
+    },
+    [showToast]
+  );
+
+  // Midpoint & local OSM places near activeLocation
+  const activeMidpoint = useMemo(() => {
+    const label =
+      activeLocation.label && activeLocation.label !== 'Locating...'
+        ? activeLocation.label
+        : 'Halfway Corner';
+    return createMidpointAroundArea(activeLocation.lat, activeLocation.lng, label);
+  }, [activeLocation]);
+
+  const localOsmPlaces = useMemo(
+    () =>
+      customPlaces.filter(
+        (p) => haversineDistanceKm(p, activeLocation) <= 25
+      ),
+    [customPlaces, activeLocation]
+  );
+
+  // 5-Card Walkable Draft Hand (bound to real nearby OSM spots or localized midpoint spots)
+  const dealtCards = useMemo<DealtDraftCard[]>(() => {
+    if (customDealtCards && customDealtCards.length > 0) {
+      return customDealtCards;
+    }
+    return dealLocalDraftHand(
+      activeDeck,
+      localOsmPlaces,
+      activeLocation.label,
+      { lat: activeMidpoint.lat, lng: activeMidpoint.lng },
+      deckSeed
+    );
+  }, [
+    customDealtCards,
+    activeDeck,
+    localOsmPlaces,
+    activeLocation.label,
+    activeMidpoint.lat,
+    activeMidpoint.lng,
+    deckSeed,
+  ]);
+
+  // Convert dealt cards + nearby places into MapCanvas places (hiding spoilers if sealed mystery stops are active)
+  const mapPlaces = useMemo<Place[]>(() => {
+    const cardPlaces = dealtCards.map(cardToMapPlace);
+    const ids = new Set(cardPlaces.map((p) => p.id));
+    const extras = localOsmPlaces.filter((p) => !ids.has(p.id));
+    return [...cardPlaces, ...extras];
+  }, [dealtCards, localOsmPlaces]);
+
+  const activeMapPlaceIds = useMemo<string[]>(() => {
+    if (stageMode === 'on-date' && mysteryStops.some((s) => s.sealed)) {
+      return [];
+    }
+    if (matchOutcome) {
+      return [matchOutcome.winnerCard.id];
+    }
+    return dealtCards.map((c) => c.id);
+  }, [stageMode, mysteryStops, matchOutcome, dealtCards]);
+
+  // Enamel pawns on the Living Couple Game Board
+  const youPawn = useMemo(
+    () => ({
+      label: 'You',
+      lat: activeMidpoint.personA.lat,
+      lng: activeMidpoint.personA.lng,
+      walkMins: matchOutcome?.winnerCard.walkMinsYou ?? activeMidpoint.walkMins,
+    }),
+    [activeMidpoint, matchOutcome]
+  );
+
+  const partnerPawn = useMemo(
+    () => ({
+      label: partnerName || 'Maya',
+      lat: activeMidpoint.personB.lat,
+      lng: activeMidpoint.personB.lng,
+      walkMins: matchOutcome?.winnerCard.walkMinsPartner ?? activeMidpoint.walkMins + 1,
+    }),
+    [activeMidpoint, partnerName, matchOutcome]
+  );
+
+  // Dynamic Island live phase indicator
+  const gameStatusText = useMemo(() => {
+    if (stageMode === 'on-date') {
+      const sealedStop = mysteryStops.find((s) => s.sealed);
+      if (sealedStop) {
+        return `Stop ${sealedStop.stopNumber === 1 ? 'I' : 'II'} Sealed · ${sealedStop.walkMins}m walk`;
+      }
+      return 'We’re Seated · Scratch Coaster';
+    }
+    if (matchOutcome) {
+      return `It’s a Date · ${matchOutcome.winnerCard.venueName}`;
+    }
+    if (turn1) {
+      return `${partnerName || 'Maya'}’s Turn · Blind Draft`;
+    }
+    if (stageMode === 'surprise') {
+      return 'Sealing a Mystery Trail';
+    }
+    return undefined;
+  }, [stageMode, mysteryStops, matchOutcome, turn1, partnerName]);
+
+  // Location selection & OSM venue refresh
+  const applyLocationSelection = useCallback(
+    async (
+      loc: ActiveLocationContext,
+      silent = false,
+      source: 'gps' | 'edge-ip' | 'manual' | 'fallback' = 'manual',
+      notice: string | null = null
+    ) => {
+      setActiveLocation(loc);
+      setLocationSource(source);
+      setLocationNotice(notice);
+      setCameraNonce((n) => n + 1);
+      setIsLocating(true);
+      setCustomDealtCards(null);
+
+      try {
+        const nearby = await fetchNearbyDiningPlaces(loc.lat, loc.lng, loc.label);
+        if (nearby.length > 0) {
+          setCustomPlaces((prev) => {
+            const existing = new Set(prev.map((p) => p.id));
+            const additions = nearby.filter((p) => !existing.has(p.id));
+            return additions.length > 0 ? [...additions, ...prev].slice(0, 60) : prev;
+          });
+
+          if (activeRoomIdRef.current) {
+            void syncRoomMapState(activeRoomIdRef.current, {
+              activeLocation: loc,
+              midpoint: createMidpointAroundArea(loc.lat, loc.lng, loc.label),
+              places: nearby.slice(0, 8),
+            });
+          }
+        }
+        if (!silent) {
+          showToast(`Game board moved to ${loc.label}.`);
+        }
+      } finally {
+        setIsLocating(false);
+      }
+    },
+    [showToast]
+  );
+
+  // Handle incoming ?code= (OpenRouter), ?play= (Zero-Signup Turn Handoff), and ?table= (Live Room)
   const applyRoomSnapshot = useCallback((snapshot: RoomStateSnapshot) => {
     if (snapshot.places && snapshot.places.length > 0) {
       setCustomPlaces((prev) => {
         const map = new Map(prev.map((p) => [p.id, p]));
-        let changed = false;
-        for (const p of snapshot.places) {
-          if (!map.has(p.id)) {
-            map.set(p.id, p);
-            changed = true;
-          }
-        }
-        return changed ? Array.from(map.values()) : prev;
+        for (const p of snapshot.places) map.set(p.id, p);
+        return Array.from(map.values()).slice(0, 60);
       });
     }
-
     if (snapshot.activeLocation) {
-      setActiveLocation((prev) => {
-        if (
-          prev.label === snapshot.activeLocation?.label &&
-          Math.abs(prev.lat - snapshot.activeLocation.lat) < 0.0002 &&
-          Math.abs(prev.lng - snapshot.activeLocation.lng) < 0.0002
-        ) {
-          return prev;
-        }
-        return snapshot.activeLocation!;
-      });
+      setActiveLocation(snapshot.activeLocation);
+      setCameraNonce((n) => n + 1);
     }
-
     if (Array.isArray(snapshot.participants) && snapshot.participants.length > 0) {
       setRoomParticipants(snapshot.participants);
+      if (snapshot.participants.length > 1) {
+        setPartnerJoined(true);
+        const other = snapshot.participants.find((n) => n !== 'You');
+        if (other) setPartnerName(other);
+      }
     }
+  }, []);
 
-    setThreads((prev) =>
-      prev.map((t) => {
-        if (t.roomSlug !== snapshot.roomId && t.id !== activeThreadId) {
-          return t;
-        }
-        const existingMap = new Map(t.messages.map((m) => [m.id, m]));
-        for (const incoming of snapshot.messages || []) {
-          existingMap.set(incoming.id, incoming);
-        }
-        const mergedMessages = Array.from(existingMap.values());
-        const otherGuest = (snapshot.participants || []).find(
-          (name) => name !== 'You'
-        );
-        return {
-          ...t,
-          roomSlug: snapshot.roomId,
-          roomCode: snapshot.roomCode || t.roomCode,
-          partnerJoined:
-            Boolean(t.partnerJoined) || (snapshot.participants?.length || 0) > 1,
-          partnerName: otherGuest || t.partnerName || 'Maya',
-          activePlaceIds:
-            snapshot.activePlaceIds && snapshot.activePlaceIds.length > 0
-              ? snapshot.activePlaceIds
-              : t.activePlaceIds,
-          selectedPlaceId: snapshot.selectedPlaceId || t.selectedPlaceId,
-          midpoint: snapshot.midpoint || t.midpoint,
-          messages: mergedMessages,
-        };
-      })
-    );
-  }, [activeThreadId]);
-
-  // Handle ?code=... (OpenRouter PKCE callback) and ?table=... (Live Shared Table URL)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
+
     const oauthCode = params.get('code');
     if (oauthCode) {
       handleOpenRouterCallback(oauthCode)
@@ -261,17 +475,8 @@ export const App: React.FC = () => {
             ...prev,
             activeProvider: 'openrouter',
             providerKeys: { ...prev.providerKeys, openrouter: key },
-            providerModels: {
-              ...prev.providerModels,
-              openrouter:
-                !prev.providerModels.openrouter ||
-                prev.providerModels.openrouter === 'google/gemini-2.5-flash'
-                  ? 'openrouter/free'
-                  : prev.providerModels.openrouter,
-            },
           }));
-          openSettings('ai');
-          showToast('Connected OpenRouter via OAuth PKCE (free openrouter/free ready).');
+          showToast('Connected OpenRouter via OAuth PKCE.');
         })
         .catch((err) => {
           showToast(err instanceof Error ? err.message : 'OpenRouter login failed.');
@@ -283,250 +488,103 @@ export const App: React.FC = () => {
       return;
     }
 
+    const playPayload = parsePlayFromSearch(window.location.search);
+    if (playPayload) {
+      playParamConsumedRef.current = true;
+      setActiveDeck(playPayload.deck);
+      setDeckSeed(playPayload.seed);
+      setCustomDealtCards(null);
+      setPartnerJoined(true);
+      if (playPayload.turn1?.playerName) {
+        setPartnerName(playPayload.turn1.playerName);
+      }
+
+      void applyLocationSelection(
+        {
+          label: playPayload.areaLabel,
+          city: playPayload.areaLabel,
+          lat: playPayload.lat,
+          lng: playPayload.lng,
+        },
+        true,
+        'manual',
+        null
+      );
+
+      if (playPayload.mode === 'surprise') {
+        const stop1: MysteryTrailStop = {
+          id: `shared-stop-1-${playPayload.seed}`,
+          stopNumber: 1,
+          label: 'Mystery Table',
+          venueName: playPayload.stop1Name || `${playPayload.areaLabel} Mystery Spot`,
+          neighborhood: playPayload.areaLabel,
+          address: playPayload.areaLabel,
+          lat: playPayload.lat + 0.0018,
+          lng: playPayload.lng + 0.0014,
+          clueText:
+            playPayload.mysteryClue ||
+            'Meet near our halfway neighborhood — tap the wax seal to reveal tonight’s table.',
+          dressVibe: playPayload.dressVibe || 'Cozy casual',
+          walkMins: 9,
+          sealed: true,
+        };
+        const stops: MysteryTrailStop[] = [stop1];
+        if (playPayload.stop2Clue) {
+          stops.push({
+            id: `shared-stop-2-${playPayload.seed}`,
+            stopNumber: 2,
+            label: 'Secret Encore',
+            venueName: `${playPayload.areaLabel} Encore Spot`,
+            neighborhood: playPayload.areaLabel,
+            address: playPayload.areaLabel,
+            lat: playPayload.lat - 0.0019,
+            lng: playPayload.lng + 0.0022,
+            clueText: playPayload.stop2Clue,
+            dressVibe: playPayload.dressVibe || 'Cozy casual',
+            walkMins: 11,
+            sealed: true,
+          });
+        }
+        setMysteryStops(stops);
+        setStageMode('on-date');
+        showToast('Wax-sealed Mystery Date opened — tap the seal when you are ready!');
+      } else {
+        if (playPayload.turn1) {
+          setTurn1(playPayload.turn1);
+        }
+        setStageMode('draft');
+        showToast(
+          `${playPayload.turn1?.playerName || 'Your partner'} sealed Turn 1 — play Turn 2 to reveal your match!`
+        );
+      }
+      return;
+    }
+
     const tablePayload = parseTableFromSearch(window.location.search);
     if (tablePayload) {
       const roomId = tablePayload.slug;
       setActiveRoomId(roomId);
-      setThreads((prev) =>
-        prev.map((t, idx) =>
-          idx === 0
-            ? {
-                ...t,
-                title: tablePayload.threadTitle || t.title,
-                roomSlug: roomId,
-                roomCode: tablePayload.roomCode || t.roomCode,
-                partnerJoined: true,
-                partnerName: tablePayload.hostName || 'Host',
-              }
-            : t
-        )
-      );
+      setPartnerJoined(true);
+      setPartnerName(tablePayload.hostName || 'Partner');
       joinSharedRoom(roomId, 'Guest', applyRoomSnapshot);
-      showToast(
-        `Joined shared table ${tablePayload.roomCode} (${tablePayload.threadTitle}).`
-      );
+      showToast(`Joined live table ${tablePayload.roomCode}.`);
       return () => {
         leaveSharedRoom(roomId);
       };
     }
-  }, [showToast, applyRoomSnapshot, openSettings]);
+  }, [showToast, applyRoomSnapshot, applyLocationSelection]);
 
-  // Discovered nearby/AI places + saved/passport flags
-  const places: Place[] = useMemo(() => {
-    const savedSet = new Set(savedPlaceIds);
-    const stampSet = new Set(visitedStampIds);
-    return customPlaces.map((p) => ({
-      ...p,
-      saved: savedSet.has(p.id),
-      visitedStamp: stampSet.has(p.id),
-    }));
-  }, [customPlaces, savedPlaceIds, visitedStampIds]);
-
-  const activeThread = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) || threads[0],
-    [threads, activeThreadId]
-  );
-
-  const enabledSources: SocialSourceKey[] = useMemo(
-    () =>
-      (Object.keys(settings.enabledSocialApps) as SocialSourceKey[]).filter(
-        (k) => settings.enabledSocialApps[k]
-      ),
-    [settings.enabledSocialApps]
-  );
-
-  const selectedPlace = useMemo(() => {
-    const id = activeThread?.selectedPlaceId || activeThread?.activePlaceIds[0];
-    if (!id) return null;
-    return places.find((p) => p.id === id) || null;
-  }, [places, activeThread]);
-
-  const updateActiveThread = useCallback(
-    (updater: (t: DateThread) => DateThread) => {
-      setThreads((prev) =>
-        prev.map((t) => (t.id === activeThread.id ? updater(t) : t))
-      );
-    },
-    [activeThread.id]
-  );
-
-  // Switch active map area & fetch real nearby dining spots via /api/places + OSM
-  const applyLocationSelection = useCallback(
-    async (
-      loc: ActiveLocationContext,
-      silent = false,
-      sourceOverride?: 'gps' | 'edge-ip' | 'manual' | 'fallback',
-    ) => {
-      setActiveLocation(loc);
-      setCameraNonce((n) => n + 1);
-      if (sourceOverride) {
-        setLocationSource(sourceOverride);
-        if (sourceOverride === 'manual') {
-          setLocationNotice(null);
-        }
-      }
-      setIsLocating(true);
-      const newMidpoint = createMidpointAroundArea(loc.lat, loc.lng, loc.label);
-
-      // Move map midpoint right away so MapLibre flies smoothly without waiting
-      updateActiveThread((t) => ({
-        ...t,
-        midpoint: newMidpoint,
-      }));
-
-      try {
-        const nearby = await fetchNearbyDiningPlaces(loc.lat, loc.lng, loc.label);
-
-        if (nearby.length > 0) {
-          setCustomPlaces((prev) => {
-            const existing = new Set(prev.map((p) => p.id));
-            const additions = nearby.filter((p) => !existing.has(p.id));
-            return additions.length > 0 ? [...prev, ...additions] : prev;
-          });
-
-          const ids = nearby.map((p) => p.id);
-
-          setDesktopCardHidden(false);
-          updateActiveThread((t) => ({
-            ...t,
-            subtitle: `${loc.label} · ${ids.length} nearby spots`,
-            midpoint: newMidpoint,
-            activePlaceIds: ids,
-            selectedPlaceId: ids[0],
-          }));
-
-          if (activeRoomIdRef.current) {
-            void syncRoomMapState(activeRoomIdRef.current, {
-              activeLocation: loc,
-              midpoint: newMidpoint,
-              activePlaceIds: ids,
-              selectedPlaceId: ids[0],
-              places: nearby,
-            });
-          }
-        }
-        if (!silent) {
-          showToast(`Exploring dining near ${loc.label}.`);
-        }
-      } finally {
-        setIsLocating(false);
-      }
-    },
-    [updateActiveThread, showToast]
-  );
-
-  const handleAutoDetectLocation = useCallback(async () => {
-    setPinDropMode(false);
-    setIsLocating(true);
-    try {
-      const detected = await detectUserLocation(6000);
-      if (detected.source === 'gps') {
-        setLocationSource('gps');
-        setLocationNotice(`Exact GPS active near ${detected.label}.`);
-        await applyLocationSelection(
-          {
-            label: detected.label,
-            city: detected.city,
-            lat: detected.lat,
-            lng: detected.lng,
-          },
-          true,
-          'gps',
-        );
-        showToast(`Located near ${detected.label} via GPS.`);
-      } else if (detected.source === 'edge-ip') {
-        setLocationSource('edge-ip');
-        const reasonHint =
-          detected.errorReason === 'denied'
-            ? 'GPS permission denied — approximate area via IP. Use Drop Pin or search your neighborhood.'
-            : detected.errorReason === 'timeout'
-              ? 'Browser GPS timed out — approximate area via IP. Use Drop Pin or search for exact street.'
-              : 'Device GPS unavailable — approximate area via IP. Use Drop Pin or search for exact street.';
-        setLocationNotice(reasonHint);
-        await applyLocationSelection(
-          {
-            label: detected.label,
-            city: detected.city,
-            lat: detected.lat,
-            lng: detected.lng,
-          },
-          true,
-          'edge-ip',
-        );
-        showToast(
-          detected.errorReason === 'denied'
-            ? `GPS blocked — centered on ${detected.label} via network. Use Drop Pin or Search to refine.`
-            : `GPS unavailable — centered on ${detected.label} via network. Use Drop Pin or Search to refine.`,
-        );
-      } else {
-        setLocationSource('fallback');
-        setLocationNotice('GPS unavailable — search any neighborhood or tap Drop Pin.');
-        if (detected.errorReason === 'denied') {
-          showToast('Location permission denied. Search any area or use Drop Pin.');
-        } else if (detected.errorReason === 'timeout') {
-          showToast('GPS request timed out. Try Drop Pin or search your area above.');
-        } else {
-          showToast('Location unavailable on this device. Use Drop Pin or search above.');
-        }
-      }
-    } catch {
-      showToast('Could not detect GPS. Search your city above or use Drop Pin.');
-    } finally {
-      setIsLocating(false);
-    }
-  }, [applyLocationSelection, showToast]);
-
-  const handleMapLocationPick = useCallback(
-    async (lat: number, lng: number) => {
-      setPinDropMode(false);
-      setIsLocating(true);
-      try {
-        const rev = await reverseGeocode(lat, lng);
-        setLocationNotice(`Exact pin set near ${rev.label}.`);
-        await applyLocationSelection(
-          {
-            label: rev.label,
-            city: rev.city,
-            lat,
-            lng,
-          },
-          true,
-          'manual',
-        );
-        showToast(`Pinned location near ${rev.label}.`);
-      } catch {
-        const fallbackLabel = `Pinned (${lat.toFixed(3)}, ${lng.toFixed(3)})`;
-        setLocationNotice(`Exact pin set at ${lat.toFixed(3)}, ${lng.toFixed(3)}.`);
-        await applyLocationSelection(
-          { label: fallbackLabel, city: 'Pinned Area', lat, lng },
-          true,
-          'manual',
-        );
-        showToast(`Pinned location at ${lat.toFixed(3)}, ${lng.toFixed(3)}.`);
-      } finally {
-        setIsLocating(false);
-      }
-    },
-    [applyLocationSelection, showToast],
-  );
-
-  // Real auto-location on startup: GPS if already granted, else Cloudflare /api/my-location edge IP
+  // Real auto-location on startup (unless ?invite= or ?play= already positioned the board)
   useEffect(() => {
-    if (standaloneInvite) return;
+    if (standaloneInvite || playParamConsumedRef.current) return;
     let mounted = true;
     const initStartupLocation = async () => {
       try {
         const perm = await checkGeolocationPermission();
         if (!mounted) return;
         if (perm === 'granted') {
-          const gpsLoc = await detectUserLocation(5000);
+          const gpsLoc = await detectUserLocation();
           if (mounted && (gpsLoc.source === 'gps' || gpsLoc.source === 'edge-ip')) {
-            setLocationSource(gpsLoc.source);
-            setLocationNotice(
-              gpsLoc.source === 'gps'
-                ? `Exact GPS active near ${gpsLoc.label}.`
-                : `Approximate area via network (${gpsLoc.label}). Search or Drop Pin for exact street.`,
-            );
             await applyLocationSelection(
               {
                 label: gpsLoc.label,
@@ -536,6 +594,9 @@ export const App: React.FC = () => {
               },
               true,
               gpsLoc.source,
+              gpsLoc.source === 'edge-ip'
+                ? 'Approximate network area — tap Locate Me or drop a pin for exact GPS'
+                : null
             );
             return;
           }
@@ -543,10 +604,6 @@ export const App: React.FC = () => {
 
         const edgeLoc = await detectEdgeLocation();
         if (mounted && edgeLoc) {
-          setLocationSource('edge-ip');
-          setLocationNotice(
-            `Estimated via network (${edgeLoc.label}). Tap Locate Me for GPS or Drop Pin.`,
-          );
           await applyLocationSelection(
             {
               label: edgeLoc.label,
@@ -556,20 +613,26 @@ export const App: React.FC = () => {
             },
             true,
             'edge-ip',
+            'Approximate network area — tap Locate Me for exact GPS'
           );
-        } else if (mounted) {
-          setLocationSource('fallback');
-          setActiveLocation((prev) =>
-            prev.label === 'Locating...' ? { ...prev, label: 'Explore Area' } : prev,
+          return;
+        }
+
+        if (mounted) {
+          await applyLocationSelection(
+            {
+              label: 'Nakameguro',
+              city: 'Tokyo',
+              lat: DEFAULT_MIDPOINT.lat,
+              lng: DEFAULT_MIDPOINT.lng,
+            },
+            true,
+            'fallback',
+            'Search your neighborhood above to deal local date cards'
           );
         }
       } catch {
-        if (mounted) {
-          setLocationSource('fallback');
-          setActiveLocation((prev) =>
-            prev.label === 'Locating...' ? { ...prev, label: 'Explore Area' } : prev,
-          );
-        }
+        // Stay gracefully on fallback area
       }
     };
     void initStartupLocation();
@@ -578,453 +641,279 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  const handleSelectPlace = useCallback(
-    (placeId: string) => {
-      setDesktopCardHidden(false);
-      updateActiveThread((t) => ({
-        ...t,
-        activePlaceIds: t.activePlaceIds.includes(placeId)
-          ? t.activePlaceIds
-          : [placeId, ...t.activePlaceIds],
-        selectedPlaceId: placeId,
-      }));
-      if (activeRoomIdRef.current) {
-        void syncRoomMapState(activeRoomIdRef.current, {
-          selectedPlaceId: placeId,
-        });
-      }
-      if (viewMode === 'mobile') {
-        setIosTab('place');
-        if (iosSheetState === 'peek') setIosSheetState('half');
-      }
-    },
-    [updateActiveThread, viewMode, iosSheetState]
-  );
+  const handleAutoDetectLocation = useCallback(async () => {
+    setIsLocating(true);
+    try {
+      const detected = await detectUserLocation();
+      const notice =
+        detected.source === 'gps'
+          ? null
+          : detected.errorReason === 'denied'
+            ? 'GPS permission denied — search your area or drop a pin'
+            : detected.errorReason === 'timeout'
+              ? 'GPS timed out — search your area or try Locate Me again'
+              : 'Approximate network area — search or drop a pin for exact location';
 
-  const handleToggleSave = useCallback(
-    (placeId: string) => {
-      const target = places.find((p) => p.id === placeId);
-      setSavedPlaceIds((prev) => {
-        const exists = prev.includes(placeId);
-        showToast(
-          exists
-            ? `Removed ${target?.name || 'spot'} from Saved.`
-            : `Saved ${target?.name || 'spot'} together.`
-        );
-        return exists ? prev.filter((id) => id !== placeId) : [...prev, placeId];
-      });
-    },
-    [places, showToast]
-  );
-
-  const handleToggleStamp = useCallback(
-    (placeId: string) => {
-      const target = places.find((p) => p.id === placeId);
-      setVisitedStampIds((prev) => {
-        const exists = prev.includes(placeId);
-        showToast(
-          exists
-            ? `Removed passport stamp for ${target?.name || 'spot'}.`
-            : `Collected Foodie Passport stamp for ${target?.name || 'spot'}.`
-        );
-        return exists ? prev.filter((id) => id !== placeId) : [...prev, placeId];
-      });
-    },
-    [places, showToast]
-  );
-
-  const executeDiscovery = useCallback(
-    async (
-      promptText: string,
-      options?: {
-        senderRole?: 'you' | 'partner';
-        senderName?: string;
-        cravingMixer?: CravingMixerInput;
-      }
-    ) => {
-      if (isBusy) return;
-      const trimmed = promptText.trim();
-      if (!trimmed) return;
-
-      const userMsg: ChatMessage = {
-        id: `msg-${Date.now()}`,
-        role: options?.senderRole || 'you',
-        senderName: options?.senderName || 'You',
-        text: trimmed,
-        timestamp: nowTimeLabel(),
-      };
-
-      setSavedOnly(false);
-      setIsBusy(true);
-      updateActiveThread((t) => ({
-        ...t,
-        updatedAt: 'Just now',
-        messages: [...t.messages, userMsg],
-      }));
-
-      if (activeRoomIdRef.current) {
-        void pushRoomMessage(activeRoomIdRef.current, userMsg);
-      }
-
-      const pastedMatch = detectPastedSocialUrl(trimmed);
-      const localPlaces = places.filter(
-        (p) => haversineDistanceKm(p, activeLocation) <= 35
+      await applyLocationSelection(
+        {
+          label: detected.label,
+          city: detected.city,
+          lat: detected.lat,
+          lng: detected.lng,
+        },
+        true,
+        detected.source,
+        notice
       );
-      const scopedPlaces = localPlaces.length > 0 ? localPlaces : [];
+      showToast(
+        detected.source === 'gps'
+          ? `Centered game board near ${detected.label} via GPS.`
+          : `Centered near ${detected.label}.`
+      );
+    } catch {
+      setIsLocating(false);
+      showToast('Could not detect GPS. Search your city in the top pill.');
+    }
+  }, [applyLocationSelection, showToast]);
 
-      // Collect recently shown place IDs so consecutive queries & Surprise Us rotate picks
-      const recentAssistantIds = activeThread.messages
-        .filter((m) => m.role === 'assistant' && Array.isArray(m.placeIds))
-        .slice(-3)
-        .flatMap((m) => m.placeIds || []);
-      const excludePlaceIds = Array.from(
-        new Set([...recentAssistantIds, ...activeThread.activePlaceIds])
-      ).slice(0, 12);
-
+  const handlePickMapLocation = useCallback(
+    async (lat: number, lng: number) => {
+      setPinDropMode(false);
+      setIsLocating(true);
       try {
-        const result = await runDiscoveryQuery({
-          prompt: trimmed,
-          cravingMixer: options?.cravingMixer,
-          pastedUrl: pastedMatch?.url,
-          enabledSources,
-          settings,
-          history: [...activeThread.messages, userMsg],
-          knownPlaces: scopedPlaces,
-          availablePlaces: scopedPlaces,
-          activeLocation,
-          selectedPlace: selectedPlace || undefined,
-          excludePlaceIds,
-          onTraceUpdate: (trace) => setLiveTrace(trace),
-        });
-
-        if (result.resolvedLocation) {
-          setActiveLocation(result.resolvedLocation);
-        }
-
-        if (result.isError) {
-          const errAiMsg: ChatMessage = {
-            id: `msg-err-${Date.now()}`,
-            role: 'assistant',
-            senderName: 'You & Me Concierge',
-            text: result.replyText,
-            timestamp: nowTimeLabel(),
-            discoveryTrace: result.trace,
-            placeIds: [],
-            isError: true,
-          };
-          updateActiveThread((t) => ({
-            ...t,
-            updatedAt: 'Just now',
-            messages: [...t.messages, errAiMsg],
-          }));
-          if (activeRoomIdRef.current) {
-            void pushRoomMessage(activeRoomIdRef.current, errAiMsg);
-          }
-          return;
-        }
-
-        const knownIds = new Set(places.map((p) => p.id));
-        const newlyAdded = result.places.filter((p) => !knownIds.has(p.id));
-        if (newlyAdded.length > 0) {
-          setCustomPlaces((prev) => [...prev, ...newlyAdded]);
-        }
-
-        const resultIds = result.places.map((p) => p.id);
-        const areaDisplay = (result.resolvedLocation || activeLocation).label;
-        const aiMsg: ChatMessage = {
-          id: `msg-ai-${Date.now()}`,
-          role: 'assistant',
-          senderName: 'You & Me Concierge',
-          text: result.replyText,
-          timestamp: nowTimeLabel(),
-          discoveryTrace: result.trace,
-          placeIds: resultIds,
-          followUpQuestions: result.followUpQuestions,
-        };
-
-        setDesktopCardHidden(false);
-        updateActiveThread((t) => {
-          const isDefaultTitle = t.title === 'New Food Search' || t.title === 'New Date Idea';
-          const autoTitle = trimmed.length > 34 ? `${trimmed.slice(0, 33).trimEnd()}...` : trimmed;
-          return {
-            ...t,
-            title: isDefaultTitle ? autoTitle : t.title,
-            subtitle:
-              resultIds.length > 0
-                ? `${resultIds.length} spots mapped · ${areaDisplay}`
-                : t.subtitle,
-            updatedAt: 'Just now',
-            activePlaceIds: resultIds.length > 0 ? resultIds : t.activePlaceIds,
-            selectedPlaceId: resultIds[0] || t.selectedPlaceId,
-            midpoint: result.midpoint || t.midpoint,
-            messages: [...t.messages, aiMsg],
-          };
-        });
-
-        if (activeRoomIdRef.current) {
-          void pushRoomMessage(activeRoomIdRef.current, aiMsg);
-          if (resultIds.length > 0) {
-            void syncRoomMapState(activeRoomIdRef.current, {
-              activePlaceIds: resultIds,
-              selectedPlaceId: resultIds[0],
-              places: result.places,
-              midpoint: result.midpoint,
-              activeLocation: result.resolvedLocation || activeLocation,
-            });
-          } else {
-            void syncRoomMapState(activeRoomIdRef.current, {
-              midpoint: result.midpoint,
-              activeLocation: result.resolvedLocation || activeLocation,
-            });
-          }
-        }
-      } catch (err) {
-        const errMsg: ChatMessage = {
-          id: `msg-err-${Date.now()}`,
-          role: 'assistant',
-          senderName: 'You & Me Concierge',
-          text:
-            err instanceof Error
-              ? err.message
-              : 'Unable to reach your AI provider right now. Open AI Settings to check your key or switch to free Live Map Search.',
-          timestamp: nowTimeLabel(),
-          isError: true,
-        };
-        updateActiveThread((t) => ({
-          ...t,
-          messages: [...t.messages, errMsg],
-        }));
-        if (activeRoomIdRef.current) {
-          void pushRoomMessage(activeRoomIdRef.current, errMsg);
-        }
+        const rev = await reverseGeocode(lat, lng);
+        const label = rev?.label || `${lat.toFixed(3)}, ${lng.toFixed(3)}`;
+        const city = rev?.city || label;
+        await applyLocationSelection({ label, city, lat, lng }, true, 'manual', null);
+        showToast(`Board pinned to ${label}.`);
       } finally {
-        setLiveTrace(null);
-        setIsBusy(false);
+        setIsLocating(false);
       }
     },
-    [
-      isBusy,
-      updateActiveThread,
-      enabledSources,
-      settings,
-      activeThread.messages,
-      activeThread.activePlaceIds,
-      places,
-      activeLocation,
-      selectedPlace,
-    ]
+    [applyLocationSelection, showToast]
   );
 
-  const handleClearChat = useCallback(() => {
-    updateActiveThread((t) => ({
-      ...t,
-      title: 'New Food Search',
-      subtitle: `Near ${activeLocation.label}`,
-      updatedAt: 'Now',
-      messages: [],
-    }));
-    showToast('Cleared chat history.');
-  }, [updateActiveThread, activeLocation.label, showToast]);
-
-  const handleDeleteThread = useCallback(
-    (threadId: string) => {
-      setThreads((prev) => {
-        const remaining = prev.filter((t) => t.id !== threadId);
-        if (remaining.length === 0) {
-          const fresh = createCleanWelcomeThread(activeLocation.label);
-          setActiveThreadId(fresh.id);
-          return [fresh];
-        }
-        if (activeThreadId === threadId) {
-          setActiveThreadId(remaining[0].id);
-        }
-        return remaining;
-      });
-      showToast('Removed chat.');
-    },
-    [activeThreadId, activeLocation.label, showToast]
-  );
-
-  const handleAskAboutPlace = useCallback(
-    (place: Place) => {
-      handleSelectPlace(place.id);
-      if (viewMode === 'mobile') {
-        setIosTab('chat');
-        if (iosSheetState === 'peek') setIosSheetState('half');
-      }
-      const areaHint = place.city || activeLocation.label;
-      void executeDiscovery(
-        `Tell me about ${place.name}${areaHint ? ` in ${areaHint}` : ''} — what is it known for, what dishes should we order, and what is the vibe like?`
-      );
-    },
-    [handleSelectPlace, viewMode, iosSheetState, executeDiscovery, activeLocation.label]
-  );
-
-  const handleNewThread = () => {
-    const newId = `thread-${Date.now()}`;
-    const localPlaces = places.filter(
-      (p) => haversineDistanceKm(p, activeLocation) <= 35
-    );
-    const localIdSet = new Set(localPlaces.map((p) => p.id));
-    const currentLocalIds = activeThread.activePlaceIds.filter((id) =>
-      localIdSet.has(id)
-    );
-    const seededIds =
-      currentLocalIds.length > 0
-        ? currentLocalIds.slice(0, 4)
-        : localPlaces.slice(0, 4).map((p) => p.id);
-
-    const isMidpointLocal =
-      activeThread.midpoint &&
-      haversineDistanceKm(activeThread.midpoint, activeLocation) <= 20;
-    const threadMidpoint = isMidpointLocal
-      ? activeThread.midpoint!
-      : createMidpointAroundArea(
-          activeLocation.lat,
-          activeLocation.lng,
-          activeLocation.label
-        );
-
-    const newThread: DateThread = {
-      id: newId,
-      title: 'New Food Search',
-      subtitle: `Near ${activeLocation.label}`,
-      updatedAt: 'Now',
-      activePlaceIds: seededIds,
-      selectedPlaceId: seededIds[0],
-      partnerJoined: false,
-      partnerName: 'Maya',
-      roomCode: `YNM-${Math.floor(100 + Math.random() * 899)}`,
-      roomSlug: `table-${Date.now().toString(36).slice(-4)}`,
-      midpoint: threadMidpoint,
-      messages: [],
-    };
-    setThreads((prev) => [newThread, ...prev]);
-    setActiveThreadId(newId);
-    setDesktopCardHidden(false);
-    setIosDrawerOpen(false);
-    showToast(`Started a new search near ${activeLocation.label}.`);
-
-    // If no local places were cached yet for this city, fetch real nearby spots cleanly
-    if (seededIds.length === 0) {
-      void fetchNearbyDiningPlaces(
-        activeLocation.lat,
-        activeLocation.lng,
-        activeLocation.label
-      ).then((nearby) => {
-        if (nearby.length === 0) return;
-        const ids = nearby.map((p) => p.id);
-        setCustomPlaces((prev) => {
-          const existing = new Set(prev.map((p) => p.id));
-          const additions = nearby.filter((p) => !existing.has(p.id));
-          return additions.length > 0 ? [...prev, ...additions] : prev;
-        });
-        setThreads((prev) =>
-          prev.map((t) =>
-            t.id === newId
-              ? {
-                  ...t,
-                  subtitle: `${activeLocation.label} · ${ids.length} nearby spots`,
-                  activePlaceIds: ids,
-                  selectedPlaceId: ids[0],
-                }
-              : t
-          )
-        );
-      });
+  // Game Table Handlers
+  const handleSelectDeck = (deck: GameDeckKey) => {
+    setActiveDeck(deck);
+    setCustomDealtCards(null);
+    setTurn1(null);
+    setTurn2(null);
+    setMatchOutcome(null);
+    setStageMode('draft');
+    if (!unlockedDecks.includes(deck)) {
+      showToast(`Previewing ${GAME_DECK_META[deck].title} (${GAME_DECK_META[deck].badge} to unlock in Vault).`);
     }
   };
 
-  const handleStartLiveRoom = useCallback(async () => {
-    const threadPlaces = places.filter((p) =>
-      activeThread.activePlaceIds.includes(p.id)
+  const handleRedealHand = () => {
+    setDeckSeed((s) => s + 97);
+    setCustomDealtCards(null);
+    setTurn1(null);
+    setTurn2(null);
+    setMatchOutcome(null);
+    setStageMode('draft');
+    showToast('Dealt 5 fresh local date tickets.');
+  };
+
+  const handleDealCustomDeck = async (deckMood: string, twistMood: string) => {
+    setIsDealingCustom(true);
+    try {
+      const res = await dealCustomGameDeck({
+        deckMood,
+        twistMood,
+        areaLabel: activeLocation.label,
+        midpoint: { lat: activeMidpoint.lat, lng: activeMidpoint.lng },
+        places: localOsmPlaces,
+        settings,
+      });
+      setActiveDeck('custom-ai');
+      setCustomDealtCards(res.cards);
+      setTurn1(null);
+      setTurn2(null);
+      setMatchOutcome(null);
+      showToast(
+        res.source === 'gemini'
+          ? `Pocket Game Master dealt 5 custom ${deckMood} cards via AI.`
+          : `Dealt 5 curated ${deckMood} cards around ${activeLocation.label}.`
+      );
+    } finally {
+      setIsDealingCustom(false);
+    }
+  };
+
+  const handleCompleteTurn1 = (t1: PlayerDraftTurn) => {
+    setTurn1(t1);
+    setTurn2(null);
+    setMatchOutcome(null);
+  };
+
+  const handleCompleteTurn2 = (t2: PlayerDraftTurn, outcome: ActiveMatchOutcome) => {
+    setTurn2(t2);
+    setMatchOutcome(outcome);
+    setActiveTwistLabel(outcome.activeTwist.label);
+    setSelectedCardId(outcome.winnerCard.id);
+    setCameraNonce((n) => n + 1);
+    earnBingoTags([
+      'halfway-match',
+      ...(outcome.winnerCard.budgetLabel === '$' ? (['under-15'] as BingoSquareId[]) : []),
+      ...(outcome.activeTwist.bingoTag ? [outcome.activeTwist.bingoTag] : []),
+    ]);
+    showToast(
+      outcome.matchType === 'jinx'
+        ? `Instant Jinx! It’s a date at ${outcome.winnerCard.venueName}.`
+        : `Matched ${outcome.winnerCard.venueName} + ${outcome.activeTwist.label}!`
     );
+  };
+
+  const handleGachaMatch = (outcome: ActiveMatchOutcome) => {
+    setMatchOutcome(outcome);
+    setActiveTwistLabel(outcome.activeTwist.label);
+    setSelectedCardId(outcome.winnerCard.id);
+    setCameraNonce((n) => n + 1);
+    earnBingoTags([
+      'halfway-match',
+      ...(outcome.activeTwist.bingoTag ? [outcome.activeTwist.bingoTag] : []),
+    ]);
+    showToast(`Capsule popped: ${outcome.winnerCard.venueName}!`);
+  };
+
+  const handleSealMysteryTrail = (stops: MysteryTrailStop[], twistLabel: string) => {
+    setMysteryStops(stops);
+    setActiveTwistLabel(twistLabel);
+    setStageMode('on-date');
+    setCameraNonce((n) => n + 1);
+    earnBingoTags(['mystery-seal']);
+    showToast(`Sealed ${stops.length}-stop Mystery Trail onto the map.`);
+  };
+
+  const handleUnsealMysteryStop = (stopId: string) => {
+    setMysteryStops((prev) =>
+      prev.map((s) => (s.id === stopId ? { ...s, sealed: false } : s))
+    );
+    setCameraNonce((n) => n + 1);
+    earnBingoTags(['mystery-seal']);
+    showToast('Wax seal broken — destination & walking route unlocked!');
+  };
+
+  const handleStartOnDateFromMatch = (outcome: ActiveMatchOutcome) => {
+    const c = outcome.winnerCard;
+    const stop: MysteryTrailStop = {
+      id: `date-stop-${c.id}`,
+      stopNumber: 1,
+      label: 'Tonight’s Table',
+      venueName: c.venueName,
+      neighborhood: c.neighborhood,
+      address: c.address,
+      lat: c.lat,
+      lng: c.lng,
+      clueText: c.clue,
+      dressVibe: c.dressVibe,
+      walkMins: c.walkMinsYou,
+      sealed: false,
+      placeId: c.placeId,
+    };
+    setMysteryStops([stop]);
+    setActiveTwistLabel(outcome.activeTwist.label);
+    setStageMode('on-date');
+    setCameraNonce((n) => n + 1);
+    showToast('On-Date Pocket Mode ready — scratch a Table Spark Coaster!');
+  };
+
+  // Polaroid Passport Handlers
+  const handleSaveMemory = async (memory: PolaroidMemory) => {
+    await savePolaroidMemory(memory);
+    const refreshed = await loadPolaroidMemories('canon');
+    setMemories(refreshed);
+    if (memory.bingoTags.length > 0) {
+      earnBingoTags(memory.bingoTags);
+    }
+    showToast(`Polaroid stamped for ${memory.venueName} and pinned to your 3D Atlas!`);
+  };
+
+  const handleDeleteMemory = async (memoryId: string) => {
+    await deletePolaroidMemory(memoryId);
+    const refreshed = await loadPolaroidMemories('canon');
+    setMemories(refreshed);
+    showToast('Removed Polaroid stamp from album.');
+  };
+
+  const handleOpenMemory = (mem: PolaroidMemory) => {
+    setActiveLocation({
+      label: mem.neighborhood,
+      city: mem.city,
+      lat: mem.lat,
+      lng: mem.lng,
+    });
+    setCameraNonce((n) => n + 1);
+    setPolaroidSeed({
+      id: mem.id,
+      venueName: mem.venueName,
+      neighborhood: mem.neighborhood,
+      city: mem.city,
+      lat: mem.lat,
+      lng: mem.lng,
+      deck: mem.deck,
+      plotTwist: mem.plotTwist,
+      walkMinsYou: mem.walkMinsYou,
+      walkMinsPartner: mem.walkMinsPartner,
+      suggestedBingoTags: mem.bingoTags,
+      existingMemory: mem,
+    });
+  };
+
+  const handleToggleBingoSquare = (id: BingoSquareId) => {
+    setStampedBingoIds((prev) => {
+      if (prev.includes(id)) {
+        return prev.filter((item) => item !== id);
+      }
+      const next = [...prev, id];
+      const before = checkBingoLines(prev).completedLines;
+      const after = checkBingoLines(next).completedLines;
+      if (after > before) {
+        showToast(
+          after >= 2
+            ? 'Bingo Line Complete! Unlocked Late-Night Sweet Tooth deck.'
+            : 'Bingo Line Complete! Unlocked Rainy Sanctuary deck.'
+        );
+      }
+      return next;
+    });
+  };
+
+  // Shared Table Live Room
+  const primaryThread: DateThread = threads[0] || {
+    id: 'thread-game',
+    title: `${activeLocation.label} Date Night`,
+    subtitle: GAME_DECK_META[activeDeck].title,
+    updatedAt: 'Now',
+    messages: [],
+    activePlaceIds: activeMapPlaceIds,
+    roomCode: 'YNM-482',
+    roomSlug: 'table-live',
+    midpoint: activeMidpoint,
+  };
+
+  const handleStartLiveRoom = useCallback(async () => {
     const created = await createSharedRoom(
-      activeThread,
-      threadPlaces.length > 0 ? threadPlaces : places.slice(0, 8),
+      primaryThread,
+      mapPlaces.slice(0, 8),
       activeLocation,
       'You'
     );
     setActiveRoomId(created.roomId);
     setSyncMode(created.syncMode);
     setRoomParticipants(['You']);
-    updateActiveThread((t) => ({
-      ...t,
-      roomSlug: created.roomId,
-      roomCode: created.roomCode,
-    }));
     joinSharedRoom(created.roomId, 'You', applyRoomSnapshot);
-  }, [activeThread, places, activeLocation, updateActiveThread, applyRoomSnapshot]);
-
-  const handleSurpriseUs = () => {
-    const prompt =
-      SURPRISE_US_PROMPTS[surpriseIdxRef.current % SURPRISE_US_PROMPTS.length];
-    surpriseIdxRef.current += 1;
-    setIosDrawerOpen(false);
-    void executeDiscovery(prompt);
-  };
-
-  const handleRunMixer = (mixer: CravingMixerInput) => {
-    const text = `Craving Mixer: I want ${mixer.personACraving}, and ${mixer.personBName || 'Maya'} wants ${mixer.personBCraving} near ${activeLocation.label}.`;
-    void executeDiscovery(text, { cravingMixer: mixer });
-  };
+  }, [primaryThread, mapPlaces, activeLocation, applyRoomSnapshot]);
 
   const handleSimulatePartnerJoin = () => {
     setInviteTableOpen(false);
-    const partnerName = activeThread.partnerName || 'Maya';
-    updateActiveThread((t) => ({
-      ...t,
-      partnerJoined: true,
-      partnerName,
-    }));
-    showToast(`${partnerName} joined your table.`);
-    if (viewMode === 'mobile') {
-      setIosTab('chat');
-      if (iosSheetState === 'peek') setIosSheetState('half');
-    }
-    void executeDiscovery(
-      'Could we do somewhere cozy near the canal with matcha dessert after?',
-      { senderRole: 'partner', senderName: partnerName }
-    );
+    setPartnerJoined(true);
+    showToast(`${partnerName} joined your game table! Lock Turn 1 or spin a capsule.`);
   };
 
-  const handleDateInviteRsvp = (
-    payload: DateInvitePayload,
-    dateLabel: string,
-    status: 'accepted' | 'reschedule'
-  ) => {
-    const rsvpMsg: ChatMessage = {
-      id: `rsvp-${Date.now()}`,
-      role: 'rsvp',
-      senderName: payload.guestName,
-      text:
-        status === 'accepted'
-          ? `${payload.guestName} accepted ${payload.venueName}`
-          : `${payload.guestName} suggested another time for ${payload.venueName}`,
-      timestamp: nowTimeLabel(),
-      rsvpMeta: {
-        venueName: payload.venueName,
-        dateLabel,
-        status,
-        guestName: payload.guestName,
-        note: payload.personalNote,
-      },
-    };
-    updateActiveThread((t) => ({
-      ...t,
-      updatedAt: 'Just now',
-      messages: [...t.messages, rsvpMsg],
-    }));
-    if (activeRoomIdRef.current) {
-      void pushRoomMessage(activeRoomIdRef.current, rsvpMsg);
-    }
-    showToast(
-      status === 'accepted'
-        ? 'Accepted and added to Our Dates.'
-        : 'Marked to suggest another time.'
-    );
-  };
-
+  // Standalone ?invite=... keepsake view
   if (standaloneInvite) {
     return (
       <StandaloneInviteView
@@ -1047,38 +936,54 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <main className="workspace">
         {viewMode === 'desktop' ? (
-          <section className="desktop-shell" aria-label="Full-Bleed 3-Column Workspace">
-            {/* Left Rail with Bottom-Left Settings Dock */}
+          <section className="desktop-shell" aria-label="Couple Date Game Workspace">
+            {/* Left Rail: Couple Vault (Play | Bingo 3x3 | Album) + Settings Dock */}
             <HistorySidebar
-              threads={threads}
-              activeThreadId={activeThread.id}
-              places={places}
+              activeDeck={activeDeck}
+              unlockedDecks={unlockedDecks}
+              stampedBingoIds={stampedBingoIds}
+              memories={memories}
               activeProvider={settings.activeProvider}
-              onSelectThread={(id) => {
-                setActiveThreadId(id);
-                setDesktopCardHidden(false);
+              partnerName={partnerName}
+              onSelectDeck={handleSelectDeck}
+              onNewRound={handleRedealHand}
+              onToggleBingoSquare={handleToggleBingoSquare}
+              onSelectMemory={handleOpenMemory}
+              onOpenNewPolaroid={() => {
+                const target = matchOutcome?.winnerCard || dealtCards[0];
+                setPolaroidSeed({
+                  venueName: target?.venueName || `${activeLocation.label} Date Night`,
+                  neighborhood: target?.neighborhood || activeLocation.label,
+                  city: target?.city || activeLocation.city || activeLocation.label,
+                  lat: target?.lat ?? activeMidpoint.lat,
+                  lng: target?.lng ?? activeMidpoint.lng,
+                  deck: activeDeck,
+                  plotTwist: activeTwistLabel || matchOutcome?.activeTwist.label,
+                  walkMinsYou: target?.walkMinsYou ?? 9,
+                  walkMinsPartner: target?.walkMinsPartner ?? 10,
+                  suggestedBingoTags: ['halfway-match'],
+                });
               }}
-              onNewThread={handleNewThread}
-              onDeleteThread={handleDeleteThread}
-              onFocusPlace={handleSelectPlace}
-              onOpenSettings={() => openSettings('apps')}
+              onOpenInviteTable={() => setInviteTableOpen(true)}
+              onOpenSettings={() => openSettings('ai')}
             />
 
-            {/* Full-Height Center Map + Top-Center Dynamic Island + Calm Place Card */}
-            <section className="pane pane-map" aria-label="Interactive Map">
+            {/* Center Stage: Living Couple Game Board (3D Map + Pawns + Frosted Clouds + Polaroids) */}
+            <section className="pane pane-map" aria-label="Living Couple Game Board">
               <DynamicIsland
                 areaLabel={activeLocation.label}
                 theme={settings.theme}
                 fontPairing={settings.fontPairing}
                 viewMode={viewMode}
-                liveTrace={liveTrace}
+                liveTrace={null}
                 isLocating={isLocating}
                 locationSource={locationSource}
                 locationNotice={locationNotice}
                 pinDropMode={pinDropMode}
-                partnerJoined={Boolean(activeThread.partnerJoined)}
-                partnerName={activeThread.partnerName || 'Maya'}
-                onSelectLocation={(loc) => void applyLocationSelection(loc, false, 'manual')}
+                partnerJoined={partnerJoined}
+                partnerName={partnerName}
+                gameStatusText={gameStatusText}
+                onSelectLocation={(loc) => void applyLocationSelection(loc, false, 'manual', null)}
                 onAutoDetectLocation={() => void handleAutoDetectLocation()}
                 onTogglePinDrop={() => setPinDropMode((v) => !v)}
                 onThemeChange={(theme) => setSettings((prev) => ({ ...prev, theme }))}
@@ -1087,60 +992,112 @@ export const App: React.FC = () => {
               />
 
               <MapCanvas
-                places={places}
-                activePlaceIds={activeThread.activePlaceIds}
-                selectedPlaceId={activeThread.selectedPlaceId}
-                midpoint={activeThread.midpoint || DEFAULT_MIDPOINT}
+                places={mapPlaces}
+                activePlaceIds={activeMapPlaceIds}
+                selectedPlaceId={selectedCardId}
+                midpoint={activeMidpoint}
                 theme={settings.theme}
-                savedOnly={savedOnly}
+                savedOnly={false}
                 cameraNonce={cameraNonce}
                 isLocating={isLocating}
                 pinDropMode={pinDropMode}
+                mysteryStops={mysteryStops}
+                polaroidMemories={memories}
+                youPawn={youPawn}
+                partnerPawn={partnerPawn}
                 onLocateMe={() => void handleAutoDetectLocation()}
-                onPickMapLocation={(lat, lng) => void handleMapLocationPick(lat, lng)}
+                onPickMapLocation={(lat, lng) => void handlePickMapLocation(lat, lng)}
                 onCancelPinDrop={() => setPinDropMode(false)}
-                onToggleSavedOnly={() => setSavedOnly((prev) => !prev)}
-                onSelectPlace={handleSelectPlace}
+                onToggleSavedOnly={() => setStageMode('on-date')}
+                onSelectPlace={(pid) => {
+                  setSelectedCardId(pid);
+                }}
+                onSelectMysteryStop={() => {
+                  setStageMode('on-date');
+                  showToast('Tap the wax seal in the On-Date pocket to reveal this stop!');
+                }}
+                onSelectMemory={(memId) => {
+                  const found = memories.find((m) => m.id === memId);
+                  if (found) handleOpenMemory(found);
+                }}
               />
-
-              {selectedPlace && !desktopCardHidden && (
-                <PlaceCard
-                  place={selectedPlace}
-                  enabledSources={enabledSources}
-                  onClose={() => setDesktopCardHidden(true)}
-                  onToggleSave={handleToggleSave}
-                  onToggleStamp={handleToggleStamp}
-                  onOpenDateInvite={(pid) => setDateInvitePlaceId(pid)}
-                  onAskAboutPlace={handleAskAboutPlace}
-                  onToast={showToast}
-                />
-              )}
             </section>
 
-            {/* Calm Right Chat */}
-            <ChatPane
-              messages={activeThread.messages}
-              places={places}
+            {/* Right Stage: Stitched Linen Game Table (Replaces Chatbot) */}
+            <GameTablePane
+              stageMode={stageMode}
+              activeDeck={activeDeck}
+              unlockedDecks={unlockedDecks}
+              dealtCards={dealtCards}
+              deckSeed={deckSeed}
+              areaLabel={activeLocation.label}
+              midpoint={{ lat: activeMidpoint.lat, lng: activeMidpoint.lng }}
+              partnerName={partnerName}
+              partnerJoined={partnerJoined}
               activeProvider={settings.activeProvider}
-              activeAreaLabel={activeLocation.label}
-              locationSource={locationSource}
-              partnerJoined={Boolean(activeThread.partnerJoined)}
-              partnerName={activeThread.partnerName || 'Maya'}
-              liveTrace={liveTrace}
-              isBusy={isBusy}
-              onSendPrompt={(text) => void executeDiscovery(text)}
-              onRunMixer={handleRunMixer}
-              onSurpriseUs={handleSurpriseUs}
-              onFocusPlace={handleSelectPlace}
+              theme={settings.theme}
+              fontPairing={settings.fontPairing}
+              places={mapPlaces}
+              turn1={turn1}
+              turn2={turn2}
+              matchOutcome={matchOutcome}
+              mysteryStops={mysteryStops}
+              activeTwistLabel={activeTwistLabel}
+              isDealingCustom={isDealingCustom}
+              onStageModeChange={setStageMode}
+              onSelectDeck={handleSelectDeck}
+              onRedealHand={handleRedealHand}
+              onDealCustomDeck={handleDealCustomDeck}
+              onCompleteTurn1={handleCompleteTurn1}
+              onCompleteTurn2={handleCompleteTurn2}
+              onGachaMatch={handleGachaMatch}
+              onResetDraft={() => {
+                setTurn1(null);
+                setTurn2(null);
+                setMatchOutcome(null);
+                setDeckSeed((s) => s + 31);
+              }}
+              onSealMysteryTrail={handleSealMysteryTrail}
+              onUnsealMysteryStop={handleUnsealMysteryStop}
+              onStartOnDateFromMatch={handleStartOnDateFromMatch}
+              onFocusCardOnMap={(card) => {
+                setSelectedCardId(card.id);
+              }}
+              onOpenPolaroidFromMatch={(
+                venueName,
+                neighborhood,
+                city,
+                lat,
+                lng,
+                plotTwist,
+                walkMinsYou,
+                walkMinsPartner,
+                bingoTags
+              ) =>
+                setPolaroidSeed({
+                  venueName,
+                  neighborhood,
+                  city,
+                  lat,
+                  lng,
+                  deck: activeDeck,
+                  plotTwist,
+                  walkMinsYou,
+                  walkMinsPartner,
+                  suggestedBingoTags: bingoTags,
+                })
+              }
               onOpenInviteTable={() => setInviteTableOpen(true)}
+              onOpenDateInviteForPlace={(pid) =>
+                setDateInvitePlaceId(pid || mapPlaces[0]?.id || null)
+              }
               onOpenAiSettings={() => openSettings('ai')}
-              onLocateMe={() => void handleAutoDetectLocation()}
-              onTogglePinDrop={() => setPinDropMode((v) => !v)}
-              onClearChat={handleClearChat}
+              onEarnBingoTag={(tag) => earnBingoTags([tag])}
+              onToast={showToast}
             />
           </section>
         ) : (
-          /* iOS Mobile Preview Frame */
+          /* iOS Mobile Preview Frame (On-Date Pocket Companion Ergonomics) */
           <section className="mobile-stage" aria-label="iOS Mobile Preview">
             <div className="iphone-frame">
               <div className="ios-screen">
@@ -1149,21 +1106,23 @@ export const App: React.FC = () => {
                   <span className="tabular">5G · 100%</span>
                 </div>
 
-                {/* Authentic iOS Dynamic Island Pill */}
                 <DynamicIsland
                   areaLabel={activeLocation.label}
                   theme={settings.theme}
                   fontPairing={settings.fontPairing}
                   viewMode={viewMode}
-                  liveTrace={liveTrace}
+                  liveTrace={null}
                   isLocating={isLocating}
                   locationSource={locationSource}
                   locationNotice={locationNotice}
                   pinDropMode={pinDropMode}
-                  partnerJoined={Boolean(activeThread.partnerJoined)}
-                  partnerName={activeThread.partnerName || 'Maya'}
+                  partnerJoined={partnerJoined}
+                  partnerName={partnerName}
+                  gameStatusText={gameStatusText}
                   isIos={true}
-                  onSelectLocation={(loc) => void applyLocationSelection(loc, false, 'manual')}
+                  onSelectLocation={(loc) =>
+                    void applyLocationSelection(loc, false, 'manual', null)
+                  }
                   onAutoDetectLocation={() => void handleAutoDetectLocation()}
                   onTogglePinDrop={() => setPinDropMode((v) => !v)}
                   onThemeChange={(theme) => setSettings((prev) => ({ ...prev, theme }))}
@@ -1176,42 +1135,58 @@ export const App: React.FC = () => {
                     type="button"
                     className="ios-round-btn"
                     onClick={() => setIosDrawerOpen(true)}
-                    aria-label="Open Navigation Drawer"
+                    aria-label="Open Couple Vault Drawer"
                   >
                     <Menu size={17} strokeWidth={1.9} />
                   </button>
                   <button
                     type="button"
-                    className={`ios-round-btn${savedOnly ? ' is-active' : ''}`}
+                    className={`ios-round-btn${stageMode === 'on-date' ? ' is-active' : ''}`}
                     style={
-                      savedOnly
+                      stageMode === 'on-date'
                         ? { background: 'var(--accent)', color: 'var(--accent-ink)' }
                         : undefined
                     }
-                    onClick={() => setSavedOnly((v) => !v)}
-                    aria-label="Filter Saved spots"
-                    aria-pressed={savedOnly}
+                    onClick={() => {
+                      setStageMode('on-date');
+                      setIosTab('game');
+                      if (iosSheetState === 'peek') setIosSheetState('half');
+                    }}
+                    aria-label="Open On-Date Pocket Mode"
                   >
-                    <Heart size={16} strokeWidth={1.9} fill={savedOnly ? 'currentColor' : 'none'} />
+                    <Sparkles size={16} strokeWidth={1.9} />
                   </button>
                 </div>
 
                 <MapCanvas
-                  places={places}
-                  activePlaceIds={activeThread.activePlaceIds}
-                  selectedPlaceId={activeThread.selectedPlaceId}
-                  midpoint={activeThread.midpoint || DEFAULT_MIDPOINT}
+                  places={mapPlaces}
+                  activePlaceIds={activeMapPlaceIds}
+                  selectedPlaceId={selectedCardId}
+                  midpoint={activeMidpoint}
                   theme={settings.theme}
-                  savedOnly={savedOnly}
+                  savedOnly={false}
                   compactIos={true}
                   cameraNonce={cameraNonce}
                   isLocating={isLocating}
                   pinDropMode={pinDropMode}
+                  mysteryStops={mysteryStops}
+                  polaroidMemories={memories}
+                  youPawn={youPawn}
+                  partnerPawn={partnerPawn}
                   onLocateMe={() => void handleAutoDetectLocation()}
-                  onPickMapLocation={(lat, lng) => void handleMapLocationPick(lat, lng)}
+                  onPickMapLocation={(lat, lng) => void handlePickMapLocation(lat, lng)}
                   onCancelPinDrop={() => setPinDropMode(false)}
-                  onToggleSavedOnly={() => setSavedOnly((prev) => !prev)}
-                  onSelectPlace={handleSelectPlace}
+                  onToggleSavedOnly={() => setStageMode('on-date')}
+                  onSelectPlace={(pid) => setSelectedCardId(pid)}
+                  onSelectMysteryStop={() => {
+                    setStageMode('on-date');
+                    setIosTab('game');
+                    setIosSheetState('half');
+                  }}
+                  onSelectMemory={(memId) => {
+                    const found = memories.find((m) => m.id === memId);
+                    if (found) handleOpenMemory(found);
+                  }}
                 />
 
                 {iosDrawerOpen && (
@@ -1220,7 +1195,7 @@ export const App: React.FC = () => {
                       className="ios-drawer-scrim"
                       onClick={() => setIosDrawerOpen(false)}
                     />
-                    <aside className="ios-drawer" aria-label="iOS Navigation Drawer">
+                    <aside className="ios-drawer" aria-label="iOS Couple Vault Drawer">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <div className="brand-lockup">
                           <div className="brand-medallion" style={{ width: 32, height: 32 }}>
@@ -1246,33 +1221,46 @@ export const App: React.FC = () => {
                         </button>
                       </div>
 
+                      <div className="bingo-meta-pill">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <Award size={14} strokeWidth={2} />
+                          <span>{memories.length} Dates Made</span>
+                        </span>
+                        <span className="tabular">{stampedBingoIds.length}/9 Bingo</span>
+                      </div>
+
                       <button
                         type="button"
                         className="btn-primary"
-                        onClick={handleNewThread}
+                        onClick={() => {
+                          handleRedealHand();
+                          setIosDrawerOpen(false);
+                        }}
                       >
-                        New Date Idea
+                        Deal Fresh 5 Cards
                       </button>
 
-                      <div className="thread-list" style={{ padding: 0 }}>
-                        {threads.map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            className={`thread-item${t.id === activeThread.id ? ' is-active' : ''}`}
-                            onClick={() => {
-                              setActiveThreadId(t.id);
-                              setIosDrawerOpen(false);
-                            }}
-                          >
-                            <div className="thread-top">
-                              <span className="thread-title">{t.title}</span>
-                              <span className="thread-time tabular">{t.updatedAt}</span>
-                            </div>
-                            <span className="thread-sub">{t.subtitle}</span>
-                          </button>
-                        ))}
-                      </div>
+                      <button
+                        type="button"
+                        className="btn-soft"
+                        onClick={() => {
+                          setIosDrawerOpen(false);
+                          const target = matchOutcome?.winnerCard || dealtCards[0];
+                          setPolaroidSeed({
+                            venueName: target?.venueName || `${activeLocation.label} Date Night`,
+                            neighborhood: target?.neighborhood || activeLocation.label,
+                            city: target?.city || activeLocation.label,
+                            lat: target?.lat ?? activeMidpoint.lat,
+                            lng: target?.lng ?? activeMidpoint.lng,
+                            deck: activeDeck,
+                            plotTwist: activeTwistLabel,
+                            suggestedBingoTags: ['halfway-match'],
+                          });
+                        }}
+                      >
+                        <Camera size={15} strokeWidth={2} />
+                        <span>Stamp Polaroid</span>
+                      </button>
 
                       <button
                         type="button"
@@ -1280,7 +1268,7 @@ export const App: React.FC = () => {
                         style={{ marginTop: 'auto' }}
                         onClick={() => {
                           setIosDrawerOpen(false);
-                          openSettings('apps');
+                          openSettings('ai');
                         }}
                       >
                         <span className="settings-dock-left">
@@ -1295,7 +1283,7 @@ export const App: React.FC = () => {
 
                 <section
                   className={`ios-sheet${iosSheetState === 'peek' ? ' is-peek' : iosSheetState === 'full' ? ' is-full' : ''}`}
-                  aria-label="Spot Details and Ask Together"
+                  aria-label="Mobile Couple Game Pocket"
                 >
                   <button
                     type="button"
@@ -1314,31 +1302,31 @@ export const App: React.FC = () => {
                     <div className="segmented">
                       <button
                         type="button"
-                        className={`seg-btn${iosTab === 'place' ? ' is-active' : ''}`}
-                        style={{ height: 28, fontSize: 13.5 }}
+                        className={`seg-btn${iosTab === 'game' ? ' is-active' : ''}`}
+                        style={{ height: 28, fontSize: 13 }}
                         onClick={() => {
-                          setIosTab('place');
+                          setIosTab('game');
                           if (iosSheetState === 'peek') setIosSheetState('half');
                         }}
                       >
-                        Spot
+                        Game Table
                       </button>
                       <button
                         type="button"
-                        className={`seg-btn${iosTab === 'chat' ? ' is-active' : ''}`}
-                        style={{ height: 28, fontSize: 13.5 }}
+                        className={`seg-btn${iosTab === 'vault' ? ' is-active' : ''}`}
+                        style={{ height: 28, fontSize: 13 }}
                         onClick={() => {
-                          setIosTab('chat');
+                          setIosTab('vault');
                           if (iosSheetState === 'peek') setIosSheetState('half');
                         }}
                       >
-                        Ask Together
+                        Bingo &amp; Album
                       </button>
                     </div>
                     <button
                       type="button"
                       className="btn-soft"
-                      style={{ height: 28, padding: '0 10px', fontSize: 13 }}
+                      style={{ height: 28, padding: '0 10px', fontSize: 12.5 }}
                       onClick={() =>
                         setIosSheetState((s) => (s === 'full' ? 'half' : 'full'))
                       }
@@ -1348,39 +1336,114 @@ export const App: React.FC = () => {
                   </div>
 
                   <div className="ios-sheet-body">
-                    {iosTab === 'place' && selectedPlace ? (
-                      <PlaceCard
-                        place={selectedPlace}
-                        enabledSources={enabledSources}
-                        compact={true}
-                        onToggleSave={handleToggleSave}
-                        onToggleStamp={handleToggleStamp}
-                        onOpenDateInvite={(pid) => setDateInvitePlaceId(pid)}
-                        onAskAboutPlace={handleAskAboutPlace}
+                    {iosTab === 'game' ? (
+                      <GameTablePane
+                        stageMode={stageMode}
+                        activeDeck={activeDeck}
+                        unlockedDecks={unlockedDecks}
+                        dealtCards={dealtCards}
+                        deckSeed={deckSeed}
+                        areaLabel={activeLocation.label}
+                        midpoint={{ lat: activeMidpoint.lat, lng: activeMidpoint.lng }}
+                        partnerName={partnerName}
+                        partnerJoined={partnerJoined}
+                        activeProvider={settings.activeProvider}
+                        theme={settings.theme}
+                        fontPairing={settings.fontPairing}
+                        places={mapPlaces}
+                        turn1={turn1}
+                        turn2={turn2}
+                        matchOutcome={matchOutcome}
+                        mysteryStops={mysteryStops}
+                        activeTwistLabel={activeTwistLabel}
+                        isDealingCustom={isDealingCustom}
+                        compactIos={true}
+                        onStageModeChange={setStageMode}
+                        onSelectDeck={handleSelectDeck}
+                        onRedealHand={handleRedealHand}
+                        onDealCustomDeck={handleDealCustomDeck}
+                        onCompleteTurn1={handleCompleteTurn1}
+                        onCompleteTurn2={handleCompleteTurn2}
+                        onGachaMatch={handleGachaMatch}
+                        onResetDraft={() => {
+                          setTurn1(null);
+                          setTurn2(null);
+                          setMatchOutcome(null);
+                        }}
+                        onSealMysteryTrail={handleSealMysteryTrail}
+                        onUnsealMysteryStop={handleUnsealMysteryStop}
+                        onStartOnDateFromMatch={handleStartOnDateFromMatch}
+                        onFocusCardOnMap={(card) => setSelectedCardId(card.id)}
+                        onOpenPolaroidFromMatch={(
+                          venueName,
+                          neighborhood,
+                          city,
+                          lat,
+                          lng,
+                          plotTwist,
+                          walkMinsYou,
+                          walkMinsPartner,
+                          bingoTags
+                        ) =>
+                          setPolaroidSeed({
+                            venueName,
+                            neighborhood,
+                            city,
+                            lat,
+                            lng,
+                            deck: activeDeck,
+                            plotTwist,
+                            walkMinsYou,
+                            walkMinsPartner,
+                            suggestedBingoTags: bingoTags,
+                          })
+                        }
+                        onOpenInviteTable={() => setInviteTableOpen(true)}
+                        onOpenDateInviteForPlace={(pid) =>
+                          setDateInvitePlaceId(pid || mapPlaces[0]?.id || null)
+                        }
+                        onOpenAiSettings={() => openSettings('ai')}
+                        onEarnBingoTag={(tag) => earnBingoTags([tag])}
                         onToast={showToast}
                       />
                     ) : (
-                      <ChatPane
-                        messages={activeThread.messages}
-                        places={places}
-                        activeProvider={settings.activeProvider}
-                        activeAreaLabel={activeLocation.label}
-                        locationSource={locationSource}
-                        partnerJoined={Boolean(activeThread.partnerJoined)}
-                        partnerName={activeThread.partnerName || 'Maya'}
-                        liveTrace={liveTrace}
-                        isBusy={isBusy}
-                        compactIos={true}
-                        onSendPrompt={(text) => void executeDiscovery(text)}
-                        onRunMixer={handleRunMixer}
-                        onSurpriseUs={handleSurpriseUs}
-                        onFocusPlace={handleSelectPlace}
-                        onOpenInviteTable={() => setInviteTableOpen(true)}
-                        onOpenAiSettings={() => openSettings('ai')}
-                        onLocateMe={() => void handleAutoDetectLocation()}
-                        onTogglePinDrop={() => setPinDropMode((v) => !v)}
-                        onClearChat={handleClearChat}
-                      />
+                      <div style={{ padding: '12px 14px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div className="bingo-grid-3x3">
+                          {BINGO_BOARD_SQUARES.map((sq) => {
+                            const stamped = stampedBingoIds.includes(sq.id);
+                            return (
+                              <button
+                                key={sq.id}
+                                type="button"
+                                className={`bingo-square${stamped ? ' is-stamped' : ''}`}
+                                onClick={() => handleToggleBingoSquare(sq.id)}
+                              >
+                                <span className="bingo-square-title">{sq.title}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          onClick={() => {
+                            const target = matchOutcome?.winnerCard || dealtCards[0];
+                            setPolaroidSeed({
+                              venueName: target?.venueName || `${activeLocation.label} Date`,
+                              neighborhood: target?.neighborhood || activeLocation.label,
+                              city: target?.city || activeLocation.label,
+                              lat: target?.lat ?? activeMidpoint.lat,
+                              lng: target?.lng ?? activeMidpoint.lng,
+                              deck: activeDeck,
+                              plotTwist: activeTwistLabel,
+                              suggestedBingoTags: ['halfway-match'],
+                            });
+                          }}
+                        >
+                          <Camera size={15} strokeWidth={2} />
+                          <span>Stamp New Polaroid ({memories.length})</span>
+                        </button>
+                      </div>
                     )}
                   </div>
                 </section>
@@ -1405,7 +1468,7 @@ export const App: React.FC = () => {
 
       {inviteTableOpen && (
         <InviteTableModal
-          thread={activeThread}
+          thread={primaryThread}
           allowGuestAiPrompts={settings.allowGuestAiPrompts}
           syncMode={syncMode}
           roomActive={Boolean(activeRoomId)}
@@ -1426,18 +1489,30 @@ export const App: React.FC = () => {
 
       {dateInvitePlaceId && (
         <DateInviteModal
-          places={places}
+          places={mapPlaces}
           initialPlaceId={dateInvitePlaceId}
           theme={settings.theme}
           fontPairing={settings.fontPairing}
-          onAcceptRsvp={(payload, dateLabel) =>
-            handleDateInviteRsvp(payload, dateLabel, 'accepted')
-          }
-          onRescheduleRsvp={(payload, dateLabel) =>
-            handleDateInviteRsvp(payload, dateLabel, 'reschedule')
-          }
+          onAcceptRsvp={(_, dateLabel) => {
+            earnBingoTags(['mystery-seal']);
+            showToast(`Invite accepted for ${dateLabel}.`);
+          }}
+          onRescheduleRsvp={() => showToast('Marked to suggest another time.')}
           onToast={showToast}
           onClose={() => setDateInvitePlaceId(null)}
+        />
+      )}
+
+      {polaroidSeed && (
+        <PolaroidPassportModal
+          seed={polaroidSeed}
+          existingMemories={memories}
+          partnerName={partnerName}
+          theme={settings.theme}
+          onSaveMemory={handleSaveMemory}
+          onDeleteMemory={handleDeleteMemory}
+          onToast={showToast}
+          onClose={() => setPolaroidSeed(null)}
         />
       )}
 

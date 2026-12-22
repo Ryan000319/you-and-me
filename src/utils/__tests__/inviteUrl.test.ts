@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { DateInvitePayload, TableRoomPayload } from '../../types';
+import type {
+  DateInvitePayload,
+  PlaySessionPayload,
+  TableRoomPayload,
+} from '../../types';
 import {
   buildAppleDirectionsUrl,
   buildGoogleDirectionsUrl,
   buildInviteShareUrl,
+  buildPlayShareUrl,
   buildTableShareUrl,
   buildWazeDirectionsUrl,
   decodeBase64Url,
   encodeBase64Url,
   formatPlaceCoordinates,
   parseInviteFromSearch,
+  parsePlayFromSearch,
   parseTableFromSearch,
 } from '../inviteUrl';
 
@@ -98,5 +104,70 @@ describe('inviteUrl utilities', () => {
       'https://waze.com/ul?ll=35.6458,139.6976&navigate=yes',
     );
     expect(formatPlaceCoordinates(spot)).toBe('35.64580, 139.69760');
+  });
+
+  it('encodes and decodes compact (<450B) ?play= async draft sessions', () => {
+    const playSession: PlaySessionPayload = {
+      mode: 'draft',
+      deck: 'cozy-15',
+      areaLabel: 'Nakameguro',
+      lat: 35.6455,
+      lng: 139.7021,
+      seed: 108,
+      cardIds: ['c1', 'c2', 'c3', 'c4', 'c5'],
+      turn1: {
+        playerName: 'Ryan',
+        doubleHeartId: 'c1',
+        goldenVetoId: 'c4',
+        plotTwistId: 'tw-dessert-first',
+      },
+      roomId: 'table-8k2m',
+    };
+
+    const url = buildPlayShareUrl(playSession, 'https://you-and-me-6yk.pages.dev/');
+    expect(url.length).toBeLessThan(450);
+
+    const parsedUrl = new URL(url);
+    expect(parsedUrl.searchParams.has('play')).toBe(true);
+
+    const recovered = parsePlayFromSearch(parsedUrl.search);
+    expect(recovered).not.toBeNull();
+    expect(recovered?.mode).toBe('draft');
+    expect(recovered?.deck).toBe('cozy-15');
+    expect(recovered?.areaLabel).toBe('Nakameguro');
+    expect(recovered?.lat).toBeCloseTo(35.6455, 4);
+    expect(recovered?.lng).toBeCloseTo(139.7021, 4);
+    expect(recovered?.cardIds).toEqual(['c1', 'c2', 'c3', 'c4', 'c5']);
+    expect(recovered?.turn1).toEqual(playSession.turn1);
+    expect(recovered?.roomId).toBe('table-8k2m');
+  });
+
+  it('round-trips ?play= mystery surprise sessions and handles malformed tokens safely', () => {
+    const surpriseSession: PlaySessionPayload = {
+      mode: 'surprise',
+      deck: 'golden-hour',
+      areaLabel: 'Tiong Bahru',
+      lat: 1.286,
+      lng: 103.8327,
+      seed: 7,
+      cardIds: ['s1', 's2'],
+      mysteryClue: 'Warm sesame steam & quiet window booths',
+      dressVibe: 'Cozy knit + walking shoes',
+      stop1Name: 'Kopi Corner',
+      stop2Clue: 'Stone-milled matcha two blocks south',
+    };
+
+    const url = buildPlayShareUrl(surpriseSession, 'https://you-and-me-6yk.pages.dev/');
+    expect(url.length).toBeLessThan(450);
+
+    const recovered = parsePlayFromSearch(new URL(url).search);
+    expect(recovered?.mode).toBe('surprise');
+    expect(recovered?.deck).toBe('golden-hour');
+    expect(recovered?.mysteryClue).toBe(surpriseSession.mysteryClue);
+    expect(recovered?.dressVibe).toBe(surpriseSession.dressVibe);
+    expect(recovered?.stop1Name).toBe('Kopi Corner');
+    expect(recovered?.stop2Clue).toBe(surpriseSession.stop2Clue);
+    expect(parsePlayFromSearch('?play=not-valid!!!')).toBeNull();
+    expect(parsePlayFromSearch('?invite=abc')).toBeNull();
   });
 });

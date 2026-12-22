@@ -16,11 +16,24 @@ import {
   MapPin,
   X,
 } from 'lucide-react';
-import type { MidpointInfo, Place, ThemeKey } from '../types';
+import type {
+  MidpointInfo,
+  MysteryTrailStop,
+  Place,
+  PolaroidMemory,
+  ThemeKey,
+} from '../types';
 
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
 
 export type MapStyleMode = '3d' | '2d' | 'satellite';
+
+export interface MapPawnInfo {
+  label: string;
+  lat: number;
+  lng: number;
+  walkMins: number;
+}
 
 interface MapCanvasProps {
   places: Place[];
@@ -33,11 +46,17 @@ interface MapCanvasProps {
   cameraNonce?: number;
   isLocating?: boolean;
   pinDropMode?: boolean;
+  mysteryStops?: MysteryTrailStop[];
+  polaroidMemories?: PolaroidMemory[];
+  youPawn?: MapPawnInfo;
+  partnerPawn?: MapPawnInfo;
   onLocateMe?: () => void;
   onPickMapLocation?: (lat: number, lng: number) => void;
   onCancelPinDrop?: () => void;
   onToggleSavedOnly: () => void;
   onSelectPlace: (placeId: string) => void;
+  onSelectMysteryStop?: (stopId: string) => void;
+  onSelectMemory?: (memoryId: string) => void;
 }
 
 const OPENFREEMAP_LIBERTY_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
@@ -57,6 +76,37 @@ function detectWebGLSupport(): boolean {
   } catch {
     return false;
   }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Deterministically jitters coordinates by ~130m for sealed Mystery Cloud stops
+ * so neither the visual pin nor DOM attributes spoil the exact doorway.
+ */
+function obfuscateSealedCoords(
+  id: string,
+  lat: number,
+  lng: number,
+): { lat: number; lng: number } {
+  let hash = 2166136261;
+  for (let i = 0; i < id.length; i += 1) {
+    hash ^= id.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const angle = ((Math.abs(hash) % 360) * Math.PI) / 180;
+  const radiusDeg = 0.00125;
+  return {
+    lat: Number((lat + Math.sin(angle) * radiusDeg).toFixed(4)),
+    lng: Number((lng + Math.cos(angle) * radiusDeg).toFixed(4)),
+  };
 }
 
 function getCategoryIconSvg(category: Place['category']): string {
@@ -363,11 +413,17 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   cameraNonce = 0,
   isLocating = false,
   pinDropMode = false,
+  mysteryStops = [],
+  polaroidMemories = [],
+  youPawn,
+  partnerPawn,
   onLocateMe,
   onPickMapLocation,
   onCancelPinDrop,
   onToggleSavedOnly,
   onSelectPlace,
+  onSelectMysteryStop,
+  onSelectMemory,
 }) => {
   const mapHostRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -606,22 +662,43 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     if (!map || !mapLoaded || useFallback) return;
     const src = map.getSource('couple-path') as maplibregl.GeoJSONSource | undefined;
     if (src) {
-      src.setData({
-        type: 'FeatureCollection',
-        features: [
-          {
+      const startA = youPawn ?? midpoint.personA;
+      const startB = partnerPawn ?? midpoint.personB;
+      const features: GeoJSON.Feature[] = [
+        {
+          type: 'Feature',
+          properties: { kind: 'commute' },
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [startA.lng, startA.lat],
+              [midpoint.lng, midpoint.lat],
+              [startB.lng, startB.lat],
+            ],
+          },
+        },
+      ];
+      if (mysteryStops.length >= 2) {
+        const trailCoords = mysteryStops
+          .filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lng))
+          .map((s) => {
+            const pt = s.sealed ? obfuscateSealedCoords(s.id, s.lat, s.lng) : { lat: s.lat, lng: s.lng };
+            return [pt.lng, pt.lat];
+          });
+        if (trailCoords.length >= 2) {
+          features.push({
             type: 'Feature',
-            properties: {},
+            properties: { kind: 'mystery-trail' },
             geometry: {
               type: 'LineString',
-              coordinates: [
-                [midpoint.personA.lng, midpoint.personA.lat],
-                [midpoint.lng, midpoint.lat],
-                [midpoint.personB.lng, midpoint.personB.lat],
-              ],
+              coordinates: trailCoords,
             },
-          },
-        ],
+          });
+        }
+      }
+      src.setData({
+        type: 'FeatureCollection',
+        features,
       });
     }
 
@@ -668,7 +745,21 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         essential: true,
       });
     }
-  }, [midpoint.lat, midpoint.lng, visiblePlacesKey, cameraNonce, mapLoaded, useFallback, compactIos, defaultZoom]);
+  }, [
+    midpoint.lat,
+    midpoint.lng,
+    youPawn?.lat,
+    youPawn?.lng,
+    partnerPawn?.lat,
+    partnerPawn?.lng,
+    mysteryStops.length,
+    visiblePlacesKey,
+    cameraNonce,
+    mapLoaded,
+    useFallback,
+    compactIos,
+    defaultZoom,
+  ]);
 
   // Sync HTML markers with clean teardown (zero ghost pins)
   useEffect(() => {
@@ -687,11 +778,111 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     midEl.className = 'ym-midpoint';
     midEl.innerHTML =
       '<span class="ym-midpoint-halo"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/></svg></span>' +
-      `<span class="ym-midpoint-tag tabular">${midpoint.label} · ${midpoint.walkMins} min</span>`;
+      `<span class="ym-midpoint-tag tabular">${escapeHtml(midpoint.label)} · ${midpoint.walkMins} min</span>`;
     const midMarker = new maplibregl.Marker({ element: midEl, anchor: 'center' })
       .setLngLat([midpoint.lng, midpoint.lat])
       .addTo(map);
     markersRef.current.push(midMarker);
+
+    // Enamel Home Pawns (You blush pawn & Partner pistachio pawn)
+    const pawnEntries: Array<{ pawn: MapPawnInfo; role: 'you' | 'partner' }> = [];
+    if (youPawn && Number.isFinite(youPawn.lat) && Number.isFinite(youPawn.lng)) {
+      pawnEntries.push({ pawn: youPawn, role: 'you' });
+    }
+    if (partnerPawn && Number.isFinite(partnerPawn.lat) && Number.isFinite(partnerPawn.lng)) {
+      pawnEntries.push({ pawn: partnerPawn, role: 'partner' });
+    }
+    for (const { pawn, role } of pawnEntries) {
+      const pawnEl = document.createElement('div');
+      pawnEl.className = `ym-board-pawn is-${role}`;
+      const initial = escapeHtml((pawn.label || (role === 'you' ? 'Y' : 'M')).charAt(0).toUpperCase());
+      const bg = role === 'you' ? 'var(--accent, #D96380)' : 'var(--secondary, #58977E)';
+      pawnEl.style.cssText =
+        'display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 5px;border-radius:999px;' +
+        'background:var(--bg-elevated, #FFFDFB);border:2px solid ' +
+        bg +
+        ';box-shadow:0 6px 16px rgba(59,37,46,0.16);font-weight:700;font-size:12.5px;color:var(--ink-primary, #3B252E);pointer-events:none;';
+      pawnEl.innerHTML =
+        `<span style="width:20px;height:20px;border-radius:50%;background:${bg};color:#FFF;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;">${initial}</span>` +
+        `<span class="tabular">${escapeHtml(pawn.label)} · ${Math.max(1, Math.round(pawn.walkMins))}m</span>`;
+      const pawnMarker = new maplibregl.Marker({ element: pawnEl, anchor: 'center' })
+        .setLngLat([pawn.lng, pawn.lat])
+        .addTo(map);
+      markersRef.current.push(pawnMarker);
+    }
+
+    // Frosted Mystery Clouds (Fog of Romance for sealed stops; revealed trail pill when cracked)
+    mysteryStops.forEach((stop) => {
+      if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) return;
+      const coords = stop.sealed
+        ? obfuscateSealedCoords(stop.id, stop.lat, stop.lng)
+        : { lat: stop.lat, lng: stop.lng };
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ym-mystery-cloud${stop.sealed ? ' is-sealed' : ' is-unsealed'}`;
+      const roman = stop.stopNumber === 1 ? 'I' : 'II';
+      btn.setAttribute(
+        'aria-label',
+        stop.sealed
+          ? `Mystery Stop ${roman}, sealed envelope`
+          : `Stop ${roman}, ${stop.venueName}`,
+      );
+      if (stop.sealed) {
+        btn.style.cssText =
+          'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;' +
+          'width:128px;height:128px;border-radius:50%;cursor:pointer;' +
+          'background:radial-gradient(circle, rgba(253,232,238,0.92) 0%, rgba(242,156,180,0.42) 60%, rgba(242,156,180,0.04) 100%);' +
+          'border:1.5px dashed rgba(217,99,128,0.55);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);' +
+          'box-shadow:0 8px 26px rgba(217,99,128,0.22);color:var(--ink-primary, #3B252E);';
+        btn.innerHTML =
+          '<span style="width:34px;height:34px;border-radius:50%;background:var(--accent, #D96380);color:#FFF;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;box-shadow:0 4px 12px rgba(217,99,128,0.38);">?</span>' +
+          `<span style="padding:2px 9px;border-radius:999px;background:var(--bg-elevated, #FFFDFB);font-size:11.5px;font-weight:700;box-shadow:0 2px 8px rgba(0,0,0,0.08);">Stop ${roman} Sealed</span>`;
+      } else {
+        btn.style.cssText =
+          'display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;cursor:pointer;' +
+          'background:var(--accent, #D96380);color:#FFF;border:2px solid #FFFDFB;' +
+          'box-shadow:0 8px 20px rgba(217,99,128,0.3);font-weight:700;font-size:13px;';
+        btn.innerHTML = `<span>Stop ${roman} · ${escapeHtml(stop.venueName.slice(0, 20))}</span>`;
+      }
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onSelectMysteryStop?.(stop.id);
+      });
+      const marker = new maplibregl.Marker({ element: btn, anchor: 'center' })
+        .setLngLat([coords.lng, coords.lat])
+        .addTo(map);
+      markersRef.current.push(marker);
+    });
+
+    // Miniature Tilted Polaroid Memory Pins
+    polaroidMemories.slice(0, 16).forEach((mem, idx) => {
+      if (!Number.isFinite(mem.lat) || !Number.isFinite(mem.lng)) return;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ym-polaroid-pin';
+      const tilt = idx % 2 === 0 ? -4 : 4;
+      btn.setAttribute('aria-label', `Polaroid memory at ${mem.venueName}`);
+      btn.style.cssText =
+        `display:flex;flex-direction:column;align-items:center;width:58px;padding:4px 4px 7px;border-radius:7px;cursor:pointer;` +
+        `background:#FFFDFB;border:1.5px solid rgba(217,99,128,0.38);box-shadow:0 6px 16px rgba(59,37,46,0.22);` +
+        `transform:rotate(${tilt}deg);color:#3B252E;`;
+      const thumbUrl = mem.photoDataUrl || mem.aerialFallbackUrl;
+      const thumbHtml = thumbUrl
+        ? `<span style="width:48px;height:40px;border-radius:4px;overflow:hidden;display:block;background:#FDECF0;"><img src="${escapeHtml(thumbUrl)}" alt="" width="48" height="40" style="width:100%;height:100%;object-fit:cover;display:block;" /></span>`
+        : '<span style="width:48px;height:40px;border-radius:4px;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#FDECF0,#F5D4DF);color:#D96380;font-weight:800;font-size:13px;">Y&amp;M</span>';
+      const caption = escapeHtml(mem.venueName.split(' ')[0].slice(0, 9));
+      btn.innerHTML =
+        thumbHtml +
+        `<span style="margin-top:3px;font-size:9.5px;font-weight:700;max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${caption}</span>`;
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        onSelectMemory?.(mem.id);
+      });
+      const marker = new maplibregl.Marker({ element: btn, anchor: 'bottom' })
+        .setLngLat([mem.lng, mem.lat])
+        .addTo(map);
+      markersRef.current.push(marker);
+    });
 
     visiblePlaces.forEach((place, idx) => {
       if (!Number.isFinite(place.lat) || !Number.isFinite(place.lng)) return;
@@ -734,7 +925,21 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         .addTo(map);
       markersRef.current.push(marker);
     });
-  }, [visiblePlaces, selectedPlaceId, midpoint, useFallback, mapLoaded, theme, onSelectPlace]);
+  }, [
+    visiblePlaces,
+    selectedPlaceId,
+    midpoint,
+    youPawn,
+    partnerPawn,
+    mysteryStops,
+    polaroidMemories,
+    useFallback,
+    mapLoaded,
+    theme,
+    onSelectPlace,
+    onSelectMysteryStop,
+    onSelectMemory,
+  ]);
 
   // Smooth flyTo when user picks a specific place within the current view
   useEffect(() => {
@@ -1019,6 +1224,100 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 {midpoint.label} · {midpoint.walkMins} min
               </span>
             </div>
+
+            {youPawn && (
+              <div
+                className="ym-board-pawn is-you is-fallback"
+                style={{
+                  position: 'absolute',
+                  left: compactIos ? '20%' : '26%',
+                  top: compactIos ? '34%' : '30%',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '4px 10px 4px 5px',
+                  borderRadius: 999,
+                  background: 'var(--bg-elevated)',
+                  border: '2px solid var(--accent)',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                }}
+              >
+                <span>{youPawn.label} · {youPawn.walkMins}m</span>
+              </div>
+            )}
+
+            {partnerPawn && (
+              <div
+                className="ym-board-pawn is-partner is-fallback"
+                style={{
+                  position: 'absolute',
+                  left: compactIos ? '64%' : '62%',
+                  top: compactIos ? '34%' : '30%',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '4px 10px 4px 5px',
+                  borderRadius: 999,
+                  background: 'var(--bg-elevated)',
+                  border: '2px solid var(--secondary)',
+                  fontSize: 12.5,
+                  fontWeight: 700,
+                }}
+              >
+                <span>{partnerPawn.label} · {partnerPawn.walkMins}m</span>
+              </div>
+            )}
+
+            {mysteryStops.map((stop, idx) => (
+              <button
+                key={stop.id}
+                type="button"
+                className={`ym-mystery-cloud is-fallback${stop.sealed ? ' is-sealed' : ' is-unsealed'}`}
+                style={{
+                  position: 'absolute',
+                  left: `${36 + idx * 24}%`,
+                  top: `${32 + idx * 14}%`,
+                  padding: stop.sealed ? '10px 14px' : '6px 12px',
+                  borderRadius: 999,
+                  border: '1.5px dashed var(--accent)',
+                  background: 'var(--accent-wash)',
+                  color: 'var(--ink-primary)',
+                  fontWeight: 700,
+                  fontSize: 12.5,
+                  cursor: 'pointer',
+                }}
+                onClick={() => onSelectMysteryStop?.(stop.id)}
+              >
+                {stop.sealed
+                  ? `? Stop ${stop.stopNumber === 1 ? 'I' : 'II'} Sealed`
+                  : `Stop ${stop.stopNumber === 1 ? 'I' : 'II'} · ${stop.venueName}`}
+              </button>
+            ))}
+
+            {polaroidMemories.slice(0, 6).map((mem, idx) => (
+              <button
+                key={mem.id}
+                type="button"
+                className="ym-polaroid-pin is-fallback"
+                style={{
+                  position: 'absolute',
+                  left: `${18 + (idx % 4) * 18}%`,
+                  top: `${54 + (idx % 2) * 10}%`,
+                  padding: '4px 7px',
+                  borderRadius: 8,
+                  background: '#FFFDFB',
+                  border: '1.5px solid var(--accent)',
+                  color: '#3B252E',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+                onClick={() => onSelectMemory?.(mem.id)}
+              >
+                {mem.venueName.slice(0, 12)}
+              </button>
+            ))}
 
             {visiblePlaces.map((place, idx) => {
               const isSelected = place.id === selectedPlaceId;

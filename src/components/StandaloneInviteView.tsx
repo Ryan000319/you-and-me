@@ -1,8 +1,18 @@
 import React, { useState } from 'react';
-import { CalendarPlus, Check, MapPin, ArrowLeft, ExternalLink } from 'lucide-react';
+import {
+  CalendarPlus,
+  Check,
+  MapPin,
+  ArrowLeft,
+  ExternalLink,
+  Lock,
+  Sparkles,
+  Shirt,
+} from 'lucide-react';
 import type { DateInvitePayload } from '../types';
 import { downloadDateInviteIcs } from '../utils/ics';
 import { buildAppleMapsUrl, buildGoogleMapsUrl } from '../utils/inviteUrl';
+import { buildEsriAerialTileUrl } from './PlacePhoto';
 
 interface StandaloneInviteViewProps {
   invite: DateInvitePayload;
@@ -30,9 +40,22 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
   const [rsvp, setRsvp] = useState<'pending' | 'accepted' | 'reschedule'>(
     invite.rsvpStatus || 'pending'
   );
+  const [sealed, setSealed] = useState<boolean>(Boolean(invite.isMystery));
+  const [cracking, setCracking] = useState(false);
+
   const { dateStr, timeStr } = formatDateHeading(invite.dateISO, invite.time24);
   const appleMapsUrl = buildAppleMapsUrl(invite.venueName, invite.lat, invite.lng);
   const googleMapsUrl = buildGoogleMapsUrl(invite.venueName, invite.lat, invite.lng);
+  const aerialUrl = buildEsriAerialTileUrl(invite.lat, invite.lng, 16);
+
+  const handleCrackSeal = () => {
+    if (!sealed || cracking) return;
+    setCracking(true);
+    window.setTimeout(() => {
+      setCracking(false);
+      setSealed(false);
+    }, 380);
+  };
 
   return (
     <main className="standalone-page">
@@ -41,6 +64,8 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
           <img
             src="/images/brand-emblem.png"
             alt="You and Me emblem"
+            width={36}
+            height={36}
             className="brand-emblem-img"
           />
         </div>
@@ -51,18 +76,30 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
         <div className="stationery-outer">
           <div className="stationery-inner">
             <div className="stationery-ribbon">
-              <span className="stationery-ribbon-title">A Little Date For Two</span>
+              <span className="stationery-ribbon-title">
+                {sealed ? 'A Wax-Sealed Mystery Date' : 'A Little Date For Two'}
+              </span>
               <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--ink-secondary)' }}>
                 {invite.vibeTag}
               </span>
             </div>
 
-            <div className="stationery-photo-wrap" style={{ height: 185 }}>
+            <div className="stationery-photo-wrap" style={{ height: 185, position: 'relative' }}>
               <img
-                src={invite.image || '/images/foods/matcha.jpg'}
-                alt={invite.venueName}
-                className="stationery-photo"
+                src={aerialUrl}
+                alt={sealed ? 'Frosted mystery area preview' : `Aerial view of ${invite.venueName}`}
+                width={500}
+                height={185}
+                className={`stationery-photo${sealed ? ' is-frosted' : ''}`}
               />
+              {sealed && (
+                <div className="mystery-cloud-overlay">
+                  <span className="mystery-cloud-pill">
+                    <Lock size={13} strokeWidth={2.2} />
+                    <span>Frosted Mystery Stop · Near {invite.neighborhood}</span>
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="stationery-body">
@@ -76,7 +113,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
               >
                 <div>
                   <h1 className="place-card-title" style={{ fontSize: 25 }}>
-                    {invite.venueName}
+                    {sealed ? 'Mystery Destination Sealed' : invite.venueName}
                   </h1>
                   <p style={{ fontSize: 15, color: 'var(--ink-secondary)' }}>
                     {invite.hostName} invited {invite.guestName}
@@ -87,10 +124,54 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                   <img
                     src="/images/date-seal.png"
                     alt="You and Me wax seal"
+                    width={58}
+                    height={58}
                     className="wax-seal-img"
                   />
                 </div>
               </div>
+
+              {sealed && (
+                <div className="mystery-clue-box">
+                  <div className="mystery-clue-kicker">Clue Inside the Envelope</div>
+                  <p className="mystery-clue-quote">
+                    "{invite.clueText || 'Meet near the neighborhood midpoint — tap the seal when you are ready to reveal our table.'}"
+                  </p>
+                  {invite.dressVibe && (
+                    <div className="mystery-dress-row">
+                      <Shirt size={14} strokeWidth={2} />
+                      <span>Dress vibe: {invite.dressVibe}</span>
+                    </div>
+                  )}
+                  {invite.plotTwist && (
+                    <div className="mystery-twist-tag">
+                      <Sparkles size={13} strokeWidth={2} />
+                      <span>Plot Twist: {invite.plotTwist}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="wax-crack-trigger"
+                    style={{ marginTop: 8 }}
+                    onClick={handleCrackSeal}
+                  >
+                    <span className={`wax-crack-medallion${cracking ? ' is-cracking' : ''}`}>
+                      <img
+                        src="/images/date-seal.png"
+                        alt="Tap to crack wax seal"
+                        width={54}
+                        height={54}
+                        className="wax-seal-img"
+                      />
+                    </span>
+                    <span className="wax-crack-copy">
+                      <strong>{cracking ? 'Breaking Wax Seal...' : 'Break Wax Seal to Reveal'}</strong>
+                      <span>Unlocks exact spot &amp; map directions</span>
+                    </span>
+                  </button>
+                </div>
+              )}
 
               <div className="stationery-meta-grid tabular">
                 <div>
@@ -110,15 +191,16 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                     Neighborhood
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
-                    {invite.neighborhood}, {invite.city}
+                    {invite.neighborhood}
+                    {invite.city ? `, ${invite.city}` : ''}
                   </div>
                 </div>
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink-tertiary)' }}>
-                    Rating &amp; Tier
+                    {invite.plotTwist ? 'Plot Twist' : 'Tier'}
                   </div>
                   <div style={{ fontSize: 15, fontWeight: 700 }}>
-                    {invite.rating.toFixed(1)} · {invite.priceLevel}
+                    {invite.plotTwist || invite.priceLevel}
                   </div>
                 </div>
               </div>
@@ -180,14 +262,18 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                   <CalendarPlus size={15} strokeWidth={1.9} />
                   <span>Add to Calendar (.ics)</span>
                 </button>
-                <a href={appleMapsUrl} target="_blank" rel="noreferrer" className="btn-soft">
-                  <MapPin size={15} strokeWidth={1.9} />
-                  <span>Apple Maps</span>
-                </a>
-                <a href={googleMapsUrl} target="_blank" rel="noreferrer" className="btn-soft">
-                  <ExternalLink size={14} strokeWidth={1.9} />
-                  <span>Google Maps</span>
-                </a>
+                {!sealed && (
+                  <>
+                    <a href={appleMapsUrl} target="_blank" rel="noreferrer" className="btn-soft">
+                      <MapPin size={15} strokeWidth={1.9} />
+                      <span>Apple Maps</span>
+                    </a>
+                    <a href={googleMapsUrl} target="_blank" rel="noreferrer" className="btn-soft">
+                      <ExternalLink size={14} strokeWidth={1.9} />
+                      <span>Google Maps</span>
+                    </a>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -196,7 +282,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
 
       <button type="button" className="btn-soft" onClick={onOpenFullApp}>
         <ArrowLeft size={15} strokeWidth={2} />
-        <span>Open Full You &amp; Me Map</span>
+        <span>Open Full You &amp; Me Game Board</span>
       </button>
     </main>
   );

@@ -144,6 +144,10 @@ export interface DateInvitePayload {
   theme: ThemeKey;
   fontPairing: FontPairingKey;
   rsvpStatus?: 'pending' | 'accepted' | 'reschedule';
+  isMystery?: boolean;
+  clueText?: string;
+  dressVibe?: string;
+  plotTwist?: string;
 }
 
 export interface TableRoomPayload {
@@ -194,4 +198,154 @@ export interface DiscoveryQueryResult {
   trace: DiscoveryTrace;
   midpoint?: MidpointInfo;
   suggestedTitle?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Couple Date Game Types
+// ---------------------------------------------------------------------------
+
+export type GameDeckKey =
+  | 'cozy-15'
+  | 'golden-hour'
+  | 'rainy-sanctuary'
+  | 'late-sweet'
+  | 'custom-ai';
+
+export type GameStageMode = 'draft' | 'surprise' | 'on-date' | 'passport';
+
+export type BingoSquareId =
+  | 'halfway-match'
+  | 'under-15'
+  | 'mystery-seal'
+  | 'rainy-walk'
+  | 'dessert-first'
+  | 'ordered-for-me'
+  | 'new-block'
+  | 'window-table'
+  | 'late-walk';
+
+export interface BingoSquareDef {
+  id: BingoSquareId;
+  title: string;
+  subtitle: string;
+  badge: string;
+}
+
+export interface DraftCardTemplate {
+  id: string;
+  deck: GameDeckKey;
+  title: string;
+  subtitle: string;
+  category: PlaceCategory;
+  budgetLabel: string;
+  defaultClue: string;
+  dressVibe: string;
+  spotKeywords: string[];
+}
+
+export interface DealtDraftCard {
+  id: string;
+  templateId: string;
+  deck: GameDeckKey;
+  title: string;
+  subtitle: string;
+  venueName: string;
+  neighborhood: string;
+  city: string;
+  address: string;
+  lat: number;
+  lng: number;
+  category: PlaceCategory;
+  budgetLabel: string;
+  walkMinsYou: number;
+  walkMinsPartner: number;
+  clue: string;
+  dressVibe: string;
+  placeId?: string;
+  aerialImage?: string;
+}
+
+export interface PlotTwistStamp {
+  id: string;
+  label: string;
+  detail: string;
+  bingoTag?: BingoSquareId;
+}
+
+export interface ScratchCoasterPrompt {
+  id: string;
+  pactTitle: string;
+  pactDetail: string;
+  sparkQuestion: string;
+  bingoTag?: BingoSquareId;
+}
+
+export interface WalkSpotToken {
+  id: string;
+  label: string;
+  environment: 'any' | 'water' | 'park' | 'night' | 'street';
+}
+
+export interface PlayerDraftTurn {
+  playerName: string;
+  doubleHeartId: string;
+  goldenVetoId: string;
+  plotTwistId: string;
+}
+
+export interface PlaySessionPayload {
+  mode: 'draft' | 'surprise';
+  deck: GameDeckKey;
+  areaLabel: string;
+  lat: number;
+  lng: number;
+  seed: number;
+  cardIds: string[];
+  turn1?: PlayerDraftTurn;
+  turn2?: PlayerDraftTurn;
+  roomId?: string;
+  mysteryClue?: string;
+  dressVibe?: string;
+  stop1Name?: string;
+  stop2Clue?: string;
+}
+
+export interface MysteryTrailStop {
+  id: string;
+  stopNumber: 1 | 2;
+  label: string;
+  venueName: string;
+  neighborhood: string;
+  address: string;
+  lat: number;
+  lng: number;
+  clueText: string;
+  dressVibe: string;
+  walkMins: number;
+  sealed: boolean;
+  placeId?: string;
+}
+
+export interface PolaroidMemory {
+  id: string;
+  venueName: string;
+  neighborhood: string;
+  city: string;
+  lat: number;
+  lng: number;
+  dateISO: string;
+  deck?: GameDeckKey;
+  plotTwist?: string;
+  photoDataUrl?: string;
+  aerialFallbackUrl?: string;
+  youNote: string;
+  partnerNote: string;
+  youName: string;
+  partnerName: string;
+  walkMinsYou?: number;
+  walkMinsPartner?: number;
+  rankScore: number;
+  bingoTags: BingoSquareId[];
+  capsuleUnlockDateISO?: string;
+  createdAt: number;
 }

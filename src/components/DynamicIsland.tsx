@@ -31,6 +31,7 @@ interface DynamicIslandProps {
   pinDropMode?: boolean;
   partnerJoined: boolean;
   partnerName: string;
+  gameStatusText?: string;
   isIos?: boolean;
   onSelectLocation: (loc: { label: string; city: string; lat: number; lng: number }) => void;
   onAutoDetectLocation: () => void;
@@ -71,6 +72,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   pinDropMode = false,
   partnerJoined,
   partnerName,
+  gameStatusText,
   isIos = false,
   onSelectLocation,
   onAutoDetectLocation,
@@ -280,7 +282,13 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
             ) : (
               <MapPin size={15} strokeWidth={2} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             )}
-            <span>{isLocating ? 'Detecting GPS...' : `Near ${shortArea}`}</span>
+            <span>
+              {isLocating
+                ? 'Detecting GPS...'
+                : gameStatusText
+                  ? gameStatusText
+                  : `Near ${shortArea}`}
+            </span>
             {partnerJoined ? (
               <span className="monogram-stack" aria-hidden="true" style={{ marginLeft: 2 }}>
                 <span className="monogram-ring" style={{ width: 20, height: 20, fontSize: 11.5 }}>

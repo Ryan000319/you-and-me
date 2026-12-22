@@ -8,6 +8,7 @@ import type {
   AppSettings,
   ChatMessage,
   CravingMixerInput,
+  DealtDraftCard,
   DiscoveryQueryParams,
   DiscoveryQueryResult,
   DiscoveryStep,
@@ -18,6 +19,7 @@ import type {
   SocialProof,
   SocialSourceKey,
 } from '../types';
+import { buildEsriAerialTileUrl } from './photoVault';
 import {
   createMidpointAroundArea,
   estimateWalkMins,
@@ -2866,4 +2868,357 @@ async function runLiveMapSearchSteps(
     followUpQuestions,
     suggestedTitle,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Pocket Game Master: 2-Pill Custom Couple Deck Dealer ($0 Local + BYO AI)
+// ---------------------------------------------------------------------------
+
+interface CustomDeckLlmCard {
+  title?: string;
+  subtitle?: string;
+  venueName?: string;
+  neighborhood?: string;
+  budgetLabel?: string;
+  category?: string;
+  clue?: string;
+  dressVibe?: string;
+  placeId?: string;
+}
+
+interface CustomDeckLlmResponse {
+  cards?: CustomDeckLlmCard[];
+}
+
+function buildLocalCustomDeckCards(opts: {
+  deckMood: string;
+  twistMood: string;
+  areaLabel: string;
+  midpoint: { lat: number; lng: number };
+  places: Place[];
+}): DealtDraftCard[] {
+  const cleanArea = stripEmojis(opts.areaLabel).split(',')[0].trim() || 'Our Area';
+  const cleanCity = stripEmojis(opts.areaLabel).split(',')[1]?.trim() || cleanArea;
+  const mood = stripEmojis(opts.deckMood) || 'Cozy Night';
+  const twist = stripEmojis(opts.twistMood) || 'Share One Surprise';
+
+  const pool = opts.places.filter(
+    (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng),
+  );
+
+  const localAngles: Array<{
+    title: string;
+    subtitle: string;
+    category: PlaceCategory;
+    budgetLabel: string;
+    clue: string;
+    dressVibe: string;
+    dLat: number;
+    dLng: number;
+  }> = [
+    {
+      title: `${mood} Corner Table`,
+      subtitle: `${twist} over two warm plates`,
+      category: 'bistro',
+      budgetLabel: '$$',
+      clue: `Warm lantern light and unhurried two-tops in ${cleanArea}.`,
+      dressVibe: 'Relaxed layers & comfortable shoes',
+      dLat: 0.0018,
+      dLng: -0.0016,
+    },
+    {
+      title: `Slow Pour & Pastry Pause`,
+      subtitle: `Split one sweet plate and trade first sips`,
+      category: 'matcha',
+      budgetLabel: '$',
+      clue: `Aroma of whisked tea, fresh pastry crust, and quiet chatter.`,
+      dressVibe: 'Soft knitwear & easy stroll',
+      dLat: -0.0015,
+      dLng: 0.0021,
+    },
+    {
+      title: `Steaming Bowl Sanctuary`,
+      subtitle: `${mood} comfort bowls side-by-side at the counter`,
+      category: 'ramen',
+      budgetLabel: '$',
+      clue: `Aromatic broth, warm cedar bar, and zero rush.`,
+      dressVibe: 'Casual cozy & jacket',
+      dLat: 0.0023,
+      dLng: 0.0015,
+    },
+    {
+      title: `Candlelit Ribbon & Share`,
+      subtitle: `Two forks, one house-made pasta centerpiece`,
+      category: 'pasta',
+      budgetLabel: '$$',
+      clue: `Handmade dough, soft linen tables, and glowing corner booths.`,
+      dressVibe: 'Smart casual evening',
+      dLat: -0.0021,
+      dLng: -0.0019,
+    },
+    {
+      title: `Golden Stroll & Sweet Finish`,
+      subtitle: `${twist} after a scenic side-street walk`,
+      category: 'dessert',
+      budgetLabel: '$',
+      clue: `Chilled seasonal treat tucked off the main avenue in ${cleanArea}.`,
+      dressVibe: 'Walking sneakers & light scarf',
+      dLat: 0.0012,
+      dLng: 0.0026,
+    },
+  ];
+
+  const cards: DealtDraftCard[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    const angle = localAngles[i];
+    const place = pool[i % Math.max(1, pool.length)];
+    const hasUniquePlace = i < pool.length && Boolean(place);
+    const lat = hasUniquePlace
+      ? place.lat
+      : Number((opts.midpoint.lat + angle.dLat).toFixed(6));
+    const lng = hasUniquePlace
+      ? place.lng
+      : Number((opts.midpoint.lng + angle.dLng).toFixed(6));
+    const venueName = hasUniquePlace
+      ? stripEmojis(place.name)
+      : `${cleanArea} ${angle.title}`;
+    const neighborhood = hasUniquePlace
+      ? stripEmojis(place.neighborhood || cleanArea)
+      : cleanArea;
+    const city = hasUniquePlace
+      ? stripEmojis(place.city || cleanCity)
+      : cleanCity;
+    const address = hasUniquePlace
+      ? stripEmojis(place.address || `${neighborhood}, ${city}`)
+      : `${neighborhood}, ${city}`;
+    const category = hasUniquePlace ? place.category : angle.category;
+    const baseWalk = hasUniquePlace
+      ? Math.max(7, Math.min(13, place.walkMins || 9))
+      : 8 + (i % 4);
+    const partnerWalk = Math.max(7, Math.min(13, baseWalk + (i % 2 === 0 ? 1 : -1)));
+
+    cards.push({
+      id: `custom-${Date.now().toString(36)}-${i + 1}`,
+      templateId: `custom-tpl-${i + 1}`,
+      deck: 'custom-ai',
+      title: hasUniquePlace ? angle.title : angle.title,
+      subtitle: angle.subtitle,
+      venueName,
+      neighborhood,
+      city,
+      address,
+      lat,
+      lng,
+      category,
+      budgetLabel: hasUniquePlace ? place.priceLevel : angle.budgetLabel,
+      walkMinsYou: baseWalk,
+      walkMinsPartner: partnerWalk,
+      clue: angle.clue,
+      dressVibe: angle.dressVibe,
+      placeId: hasUniquePlace ? place.id : undefined,
+      aerialImage: buildEsriAerialTileUrl(lat, lng, 16),
+    });
+  }
+
+  return cards;
+}
+
+function parseCustomDeckJson(rawText: string): CustomDeckLlmCard[] {
+  if (!rawText) return [];
+  const fenced = rawText.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidates: string[] = [];
+  if (fenced?.[1]) candidates.push(fenced[1].trim());
+  const firstBrace = rawText.indexOf('{');
+  const lastBrace = rawText.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    candidates.push(rawText.slice(firstBrace, lastBrace + 1));
+  }
+  for (const candidate of candidates) {
+    try {
+      const cleaned = candidate
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/,\s*([}\]])/g, '$1');
+      const parsed = JSON.parse(cleaned) as CustomDeckLlmResponse;
+      if (parsed && Array.isArray(parsed.cards) && parsed.cards.length > 0) {
+        return parsed.cards;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return [];
+}
+
+/**
+ * Pocket Game Master: deals 5 playful local couple date cards from 2 mood pills.
+ * Uses the user's configured BYO AI provider (e.g. Gemini) when available,
+ * and seamlessly deals smart localized cards offline at $0 without erroring.
+ */
+export async function dealCustomGameDeck(opts: {
+  deckMood: string;
+  twistMood: string;
+  areaLabel: string;
+  midpoint: { lat: number; lng: number };
+  places: Place[];
+  settings: AppSettings;
+}): Promise<{ cards: DealtDraftCard[]; source: 'gemini' | 'local' }> {
+  const fallbackCards = buildLocalCustomDeckCards(opts);
+  const provider = opts.settings.activeProvider;
+
+  if (provider === 'demo' || !isProviderConfigured(provider, opts.settings)) {
+    return { cards: fallbackCards, source: 'local' };
+  }
+
+  const placeSummary = opts.places
+    .slice(0, 8)
+    .map(
+      (p) =>
+        `- id:${p.id} | name:${p.name} | area:${p.neighborhood} | category:${p.category} | price:${p.priceLevel}`,
+    )
+    .join('\n');
+
+  const systemInstruction = [
+    'You are the You & Me Pocket Game Master creating a warm, witty 5-card couple date draft deck.',
+    'Do not use emojis anywhere. Avoid cringe public dares or clinical therapy talk.',
+    'Return ONLY valid JSON: { "cards": [ { "title": "Short 3-5 word poetic card title", "subtitle": "Playful 1-line date twist", "venueName": "Venue name from nearby list or area", "neighborhood": "Neighborhood", "budgetLabel": "$|$$|$$$", "category": "matcha|ramen|pasta|bistro|dessert|rooftop|brunch|fusion", "clue": "1-line sensory mystery clue without spoiling the venue name", "dressVibe": "Short dress/shoe hint", "placeId": "matching id from nearby list if applicable" } ] }',
+    'Return exactly 5 cards.',
+  ].join('\n');
+
+  const userPrompt = [
+    `Area: ${stripEmojis(opts.areaLabel)} (${opts.midpoint.lat.toFixed(4)}, ${opts.midpoint.lng.toFixed(4)})`,
+    `Mood Pill 1: ${stripEmojis(opts.deckMood)}`,
+    `Mood Pill 2 / Twist: ${stripEmojis(opts.twistMood)}`,
+    placeSummary ? `Real nearby places to ground cards in:\n${placeSummary}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const meta = PROVIDER_META[provider] || PROVIDER_META.gemini;
+  const model = opts.settings.providerModels[provider] || meta.defaultModel;
+  const apiKey = opts.settings.providerKeys[provider] || '';
+
+  try {
+    let result: ProviderCallResult;
+    if (provider === 'gemini') {
+      result = await callGeminiWithGrounding(
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt,
+        15000,
+      );
+    } else if (provider === 'openrouter') {
+      const referer =
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : 'https://you-and-me-6yk.pages.dev';
+      result = await callOpenAiCompatible(
+        'https://openrouter.ai/api/v1/chat/completions',
+        'OpenRouter',
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt,
+        { 'HTTP-Referer': referer, 'X-Title': 'You & Me' },
+        15000,
+      );
+    } else if (provider === 'openai') {
+      result = await callOpenAiCompatible(
+        'https://api.openai.com/v1/chat/completions',
+        'OpenAI',
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt,
+        undefined,
+        15000,
+      );
+    } else if (provider === 'anthropic') {
+      result = await callAnthropic(
+        apiKey,
+        model,
+        systemInstruction,
+        userPrompt,
+        15000,
+      );
+    } else {
+      result = await callOllama(
+        opts.settings.ollamaUrl,
+        model,
+        systemInstruction,
+        userPrompt,
+        15000,
+      );
+    }
+
+    const rawCards = parseCustomDeckJson(result.rawText);
+    if (rawCards.length === 0) {
+      return { cards: fallbackCards, source: 'local' };
+    }
+
+    const byId = new Map(opts.places.map((p) => [p.id, p]));
+    const byName = new Map(
+      opts.places.map((p) => [p.name.toLowerCase().trim(), p]),
+    );
+
+    const mapped: DealtDraftCard[] = rawCards.slice(0, 5).map((raw, idx) => {
+      const fallback = fallbackCards[idx % fallbackCards.length];
+      const matchedPlace =
+        (raw.placeId ? byId.get(raw.placeId) : undefined) ||
+        (raw.venueName
+          ? byName.get(raw.venueName.toLowerCase().trim())
+          : undefined) ||
+        opts.places[idx];
+
+      const lat = matchedPlace?.lat ?? fallback.lat;
+      const lng = matchedPlace?.lng ?? fallback.lng;
+      const venueName = stripEmojis(
+        raw.venueName || matchedPlace?.name || fallback.venueName,
+      );
+      const neighborhood = stripEmojis(
+        raw.neighborhood || matchedPlace?.neighborhood || fallback.neighborhood,
+      );
+      const city = stripEmojis(matchedPlace?.city || fallback.city);
+      const walkYou = matchedPlace
+        ? Math.max(7, Math.min(13, matchedPlace.walkMins || 9))
+        : fallback.walkMinsYou;
+
+      return {
+        id: `gm-${Date.now().toString(36)}-${idx + 1}`,
+        templateId: `gm-tpl-${idx + 1}`,
+        deck: 'custom-ai',
+        title: stripEmojis(raw.title || fallback.title),
+        subtitle: stripEmojis(raw.subtitle || fallback.subtitle),
+        venueName,
+        neighborhood,
+        city,
+        address: stripEmojis(
+          matchedPlace?.address || `${neighborhood}, ${city}`,
+        ),
+        lat,
+        lng,
+        category: normalizeCategory(raw.category || matchedPlace?.category),
+        budgetLabel: stripEmojis(
+          raw.budgetLabel || matchedPlace?.priceLevel || fallback.budgetLabel,
+        ),
+        walkMinsYou: walkYou,
+        walkMinsPartner: Math.max(
+          7,
+          Math.min(13, walkYou + (idx % 2 === 0 ? 1 : -1)),
+        ),
+        clue: stripEmojis(raw.clue || fallback.clue),
+        dressVibe: stripEmojis(raw.dressVibe || fallback.dressVibe),
+        placeId: matchedPlace?.id,
+        aerialImage: buildEsriAerialTileUrl(lat, lng, 16),
+      };
+    });
+
+    while (mapped.length < 5) {
+      mapped.push(fallbackCards[mapped.length]);
+    }
+
+    return { cards: mapped, source: 'gemini' };
+  } catch {
+    return { cards: fallbackCards, source: 'local' };
+  }
 }
