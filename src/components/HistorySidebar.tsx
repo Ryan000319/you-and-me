@@ -50,7 +50,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
 
   return (
     <aside className="pane pane-sidebar" aria-label="Plans and Memories">
-      {/* Clean Brand Header + Single New Date Action */}
+      {/* Clean Brand Header */}
       <div className="sidebar-brand-row">
         <div className="brand-lockup">
           <div className="brand-medallion">
@@ -64,7 +64,10 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           </div>
           <span className="brand-wordmark">You &amp; Me</span>
         </div>
+      </div>
 
+      {/* Dedicated Full-Width Primary CTA (Zero Brand Clipping) */}
+      <div className="sidebar-new-row">
         <button
           type="button"
           className="sidebar-new-btn"
