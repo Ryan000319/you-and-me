@@ -3,7 +3,7 @@ import { X, Copy, CalendarPlus, ExternalLink, Lock } from 'lucide-react';
 import type { DateInvitePayload, FontPairingKey, Place, ThemeKey } from '../types';
 import { downloadDateInviteIcs } from '../utils/ics';
 import { buildInviteShareUrl } from '../utils/inviteUrl';
-import { buildEsriAerialTileUrl } from './PlacePhoto';
+import { buildEsriAerialTileUrl } from '../services/photoVault';
 
 interface DateInviteModalProps {
   places: Place[];
@@ -30,10 +30,13 @@ function formatDateLabel(dateISO: string, time24: string): { dateStr: string; ti
   const dateStr = `${days[dt.getDay()]}, ${months[dt.getMonth()]} ${dt.getDate()}`;
 
   const [hh, mm] = (time24 || '19:30').split(':');
-  const hNum = Number(hh) || 19;
+  const parsedH = hh !== undefined && hh.trim() !== '' ? Number(hh) : NaN;
+  const hNum = Number.isInteger(parsedH) && parsedH >= 0 && parsedH <= 23 ? parsedH : 19;
+  const parsedM = mm !== undefined && mm.trim() !== '' ? Number(mm) : NaN;
+  const mNum = Number.isInteger(parsedM) && parsedM >= 0 && parsedM <= 59 ? parsedM : 30;
   const suffix = hNum >= 12 ? 'PM' : 'AM';
   const h12 = hNum % 12 === 0 ? 12 : hNum % 12;
-  return { dateStr, timeStr: `${h12}:${mm || '30'} ${suffix}` };
+  return { dateStr, timeStr: `${h12}:${String(mNum).padStart(2, '0')} ${suffix}` };
 }
 
 export const DateInviteModal: React.FC<DateInviteModalProps> = ({

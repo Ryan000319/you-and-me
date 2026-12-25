@@ -1,20 +1,20 @@
 # You & Me
 
-**Cozy, romantic, AI-powered dining discovery PWA for couples and best friends — built to run at $0 forever.**
+**Cozy couple date picker & memory map PWA — zero-setup local date spots, 2-player voting, wax-sealed invites, and Polaroid memories, built to run at $0 forever.**
 
-- **Live App:** [https://you-and-me-6yk.pages.dev](https://you-and-me-6yk.pages.dev)
+- **Live App:** [https://you-and-me.pages.dev](https://you-and-me.pages.dev)
 - **Repository:** [https://github.com/Ryan000319/you-and-me](https://github.com/Ryan000319/you-and-me)
 
 ---
 
 ## Key Features
 
-- **Realistic 3D, 2D & Satellite Hybrid Map (MapLibre GL JS):** OpenFreeMap `liberty` vector cartography with real 3D extruded buildings (`pitch: 42`), smooth 2D top-down mode, and Esri World Imagery aerial Satellite mode with street/neighborhood labels overlaid.
-- **Morphing Dynamic Island & Auto-Location:** Floating top-center pill displays your current area, animates live AI scan progress (`Checking Xiaohongshu · 2/5`), and expands for 1-tap GPS auto-detect (`Locate Me`), city search, and tucked-away appearance controls.
-- **Behind-the-Scenes AI Discovery Flow:** Transparent multi-app discovery trace showing parsed craving chips, animated scans across strictly enabled apps (Google Maps, Xiaohongshu, TikTok, Instagram, Facebook), consensus Match %, and clickable grounded web links.
-- **User-Owned AI ($0 Developer Cost):** Works instantly out of the box in Smart Instant Mode, or connects directly to your own free Google Gemini API key (with live Google Search Grounding), 1-click OpenRouter OAuth PKCE, OpenAI, Anthropic Claude, or local Ollama. Keys stay strictly on-device.
+- **Zero-Setup Local Date Spots & 2-Player Voting:** Auto-detects your area (or searches any neighborhood) to deal real nearby date spots via OpenStreetMap Overpass/Photon — pick your favorite cards together via pass-and-play or shared 2-player voting links (`?play=`).
+- **Realistic 3D, 2D & Satellite Hybrid Memory Map (MapLibre GL JS):** OpenFreeMap `liberty` vector cartography with real 3D extruded buildings (`pitch: 42`), smooth 2D top-down mode, and Esri World Imagery aerial Satellite mode with street/neighborhood labels overlaid.
+- **Polaroid Memory Map:** Pin Polaroid photo memories directly onto your couple map with captions and timestamps — stored privately in-browser on your device (`localStorage`).
+- **Wax-Sealed Keepsake Date Invites:** Turn any chosen spot into a URL-encoded keepsake invite (`?invite=`) with an embossed pastel wax seal, dynamic Open Graph link previews, 1-tap Directions (Google Maps, Apple Maps, Waze, Copy Coordinates), and RFC 5545 `.ics` calendar export.
+- **Optional User-Owned AI ($0 Developer Cost):** Works completely offline/instant out of the box, or optionally connects directly to your own free Google Gemini API key (with live Google Search Grounding), 1-click OpenRouter OAuth PKCE, OpenAI, Anthropic Claude, or local Ollama. Keys stay strictly on-device.
 - **Three Boutique Themes & Three Rounded Font Pairings:** Live-switch between *Blush Patisserie*, *Peach Milk & Honey*, and *Starlit Lavender* (velvety plum dark cartography) alongside offline-bundled `@fontsource` pairings (*Quicksand*, *Fredoka*, *M PLUS Rounded 1c*).
-- **Collaborative Planning & Keepsake Date Invites:** 2-person **Craving Mixer**, **Surprise Us** spins, **Invite to Table** shared sessions, **Foodie Passport Stamps**, 1-tap **Directions** (Google Maps, Apple Maps, Waze, Copy Coordinates), and URL-encoded keepsake **Date Invites** with embossed wax seal, dynamic Open Graph previews, and RFC 5545 `.ics` calendar export.
 
 ---
 
@@ -24,10 +24,10 @@
 | --- | --- | --- |
 | Static Hosting & Edge Functions | Cloudflare Pages Free (`dist/` + `functions/`) | $0 |
 | Vector 3D Map & Satellite Tiles | MapLibre GL JS + OpenFreeMap `liberty` + Esri World Imagery | $0 |
-| Geocoding & Nearby Dining | OpenStreetMap Photon + Nominatim + Overpass API | $0 |
-| AI Concierge | Smart Instant Mode + User-Owned Gemini Free / OpenRouter PKCE / BYOK / Ollama | $0 |
-| Date Invites & OG Previews | UTF-8 Base64URL `?invite=` links + `HTMLRewriter` middleware | $0 |
-| Local Persistence & Fonts | Browser `localStorage` + offline `@fontsource/*` bundles | $0 |
+| Geocoding & Nearby Date Spots | OpenStreetMap Photon + Nominatim + Overpass API | $0 |
+| Optional AI Boost | Zero-setup local decks + User-Owned Gemini Free / OpenRouter PKCE / BYOK / Ollama | $0 |
+| Date Invites & 2-Player Links | UTF-8 Base64URL `?invite=` / `?play=` links + `HTMLRewriter` OG middleware | $0 |
+| Memories, Persistence & Fonts | Browser `localStorage` (optional `VITE_FIREBASE_*` room sync) + offline `@fontsource/*` bundles | $0 |
 
 ---
 

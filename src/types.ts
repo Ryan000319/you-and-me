@@ -262,6 +262,9 @@ export interface DealtDraftCard {
   clue: string;
   dressVibe: string;
   placeId?: string;
+  image?: string;
+  website?: string;
+  wikimediaCommons?: string;
   aerialImage?: string;
 }
 
@@ -293,6 +296,17 @@ export interface PlayerDraftTurn {
   plotTwistId: string;
 }
 
+export interface PlayCardSnapshot {
+  id: string;
+  venueName: string;
+  neighborhood: string;
+  lat: number;
+  lng: number;
+  category: PlaceCategory;
+  walkMins: number;
+  subtitle?: string;
+}
+
 export interface PlaySessionPayload {
   mode: 'draft' | 'surprise';
   deck: GameDeckKey;
@@ -301,6 +315,7 @@ export interface PlaySessionPayload {
   lng: number;
   seed: number;
   cardIds: string[];
+  cardSnapshots?: PlayCardSnapshot[];
   turn1?: PlayerDraftTurn;
   turn2?: PlayerDraftTurn;
   roomId?: string;

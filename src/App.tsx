@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, SlidersHorizontal, X, Camera, Plus } from 'lucide-react';
+import { Menu, SlidersHorizontal, X, Camera, Plus, Trash2 } from 'lucide-react';
 import { dealLocalDraftHand } from './data/gameDecks';
 import { DEFAULT_MIDPOINT } from './data/seedData';
 import type { ActiveLocationContext } from './services/aiService';
@@ -101,7 +101,9 @@ function cardToMapPlace(card: DealtDraftCard): Place {
     walkMins: card.walkMinsYou,
     openUntil: '22:30',
     category: card.category,
-    image: card.aerialImage || buildEsriAerialTileUrl(card.lat, card.lng, 16),
+    image: card.image || card.aerialImage || buildEsriAerialTileUrl(card.lat, card.lng, 16),
+    website: card.website,
+    wikimediaCommons: card.wikimediaCommons,
     quote: card.subtitle,
     specialties: [card.title],
     vibeTags: [card.dressVibe],
@@ -132,7 +134,9 @@ function planToMapPlace(plan: SavedDatePlan): Place {
     walkMins: plan.walkMins,
     openUntil: '22:30',
     category: 'bistro',
-    image: buildEsriAerialTileUrl(plan.lat, plan.lng, 16),
+    image: plan.image || buildEsriAerialTileUrl(plan.lat, plan.lng, 16),
+    website: plan.website,
+    wikimediaCommons: plan.wikimediaCommons,
     quote: plan.dateIdea,
     specialties: [],
     vibeTags: [],
@@ -181,6 +185,7 @@ export const App: React.FC = () => {
   const [chosenPlan, setChosenPlan] = useState<SavedDatePlan | null>(null);
   const [savedOnly, setSavedOnly] = useState(false);
   const [incomingPartnerTurn, setIncomingPartnerTurn] = useState<PlayerDraftTurn | null>(null);
+  const [incomingPartnerCards, setIncomingPartnerCards] = useState<DealtDraftCard[] | null>(null);
 
   // Polaroid Memories (IndexedDB)
   const [memories, setMemories] = useState<PolaroidMemory[]>([]);
@@ -191,6 +196,7 @@ export const App: React.FC = () => {
   const [iosTab, setIosTab] = useState<'pick' | 'saved'>('pick');
   const [iosSheetState, setIosSheetState] = useState<'peek' | 'half' | 'full'>('half');
   const [iosDrawerOpen, setIosDrawerOpen] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [invitePlan, setInvitePlan] = useState<SavedDatePlan | null>(null);
@@ -234,17 +240,17 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Escape key closes custom drawers/settings
+  // Escape key closes custom drawers
   useEffect(() => {
-    if (!settingsOpen && !iosDrawerOpen) return;
+    if (!iosDrawerOpen && !mobileDrawerOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (settingsOpen) setSettingsOpen(false);
+      if (mobileDrawerOpen) setMobileDrawerOpen(false);
       else if (iosDrawerOpen) setIosDrawerOpen(false);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [settingsOpen, iosDrawerOpen]);
+  }, [iosDrawerOpen, mobileDrawerOpen]);
 
   const activeMidpoint = useMemo(() => {
     const label =
@@ -260,8 +266,12 @@ export const App: React.FC = () => {
     [customPlaces, activeLocation]
   );
 
-  // Deal 5 clean local spot cards for the selected vibe
+  // Deal 5 clean local spot cards for the selected vibe (or use exact snapshot from partner ?play= link)
   const dealtCards = useMemo<DealtDraftCard[]>(() => {
+    if (incomingPartnerCards && incomingPartnerCards.length > 0) {
+      return incomingPartnerCards;
+    }
+
     const filteredPlaces =
       vibeFilter === 'cafe'
         ? localOsmPlaces.filter((p) =>
@@ -285,7 +295,15 @@ export const App: React.FC = () => {
       { lat: activeMidpoint.lat, lng: activeMidpoint.lng },
       deckSeed
     );
-  }, [vibeFilter, localOsmPlaces, activeLocation.label, activeMidpoint.lat, activeMidpoint.lng, deckSeed]);
+  }, [
+    incomingPartnerCards,
+    vibeFilter,
+    localOsmPlaces,
+    activeLocation.label,
+    activeMidpoint.lat,
+    activeMidpoint.lng,
+    deckSeed,
+  ]);
 
   // Clean Map Places (dealt spot cards + saved plans with saved flag)
   const mapPlaces = useMemo<Place[]>(() => {
@@ -392,6 +410,31 @@ export const App: React.FC = () => {
               ? 'walk'
               : 'all'
       );
+      if (playPayload.cardSnapshots && playPayload.cardSnapshots.length > 0) {
+        setIncomingPartnerCards(
+          playPayload.cardSnapshots.map((snap, idx) => ({
+            id: snap.id || `deal-${playPayload.deck}-${playPayload.seed}-${idx}`,
+            templateId: `snap-${idx}`,
+            deck: playPayload.deck,
+            title: 'Partner Pick',
+            subtitle:
+              snap.subtitle ||
+              'Grab a quiet corner seat and pick one treat or drink for each other.',
+            venueName: snap.venueName,
+            neighborhood: snap.neighborhood || playPayload.areaLabel,
+            city: playPayload.areaLabel,
+            address: `${snap.neighborhood || playPayload.areaLabel}, ${playPayload.areaLabel}`,
+            lat: snap.lat,
+            lng: snap.lng,
+            category: snap.category,
+            budgetLabel: '$$',
+            walkMinsYou: snap.walkMins,
+            walkMinsPartner: snap.walkMins,
+            clue: 'Meet near the neighborhood midpoint.',
+            dressVibe: 'Cozy casual',
+          }))
+        );
+      }
       if (playPayload.turn1) {
         setIncomingPartnerTurn(playPayload.turn1);
       }
@@ -525,6 +568,9 @@ export const App: React.FC = () => {
       createdAtLabel: label,
       matchedTogether,
       placeId: card.id,
+      image: card.image,
+      website: card.website,
+      wikimediaCommons: card.wikimediaCommons,
     };
     setPlans((prev) => [
       newPlan,
@@ -551,11 +597,36 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleDeletePlan = (planId: string) => {
+    setPlans((prev) => prev.filter((p) => p.id !== planId));
+    setChosenPlan((prev) => (prev?.id === planId ? null : prev));
+    showToast('Saved plan removed.');
+  };
+
+  const handleMapSelectPlace = (pid: string) => {
+    setFocusedPlaceId(pid);
+    const matchedCard = dealtCards.find((c) => c.id === pid);
+    if (matchedCard) {
+      if (chosenPlan) setChosenPlan(null);
+      if (viewMode === 'mobile') {
+        setIosTab('pick');
+        if (iosSheetState === 'peek') setIosSheetState('half');
+      }
+      return;
+    }
+    const matchedPlan = plans.find((p) => (p.placeId || p.id) === pid);
+    if (matchedPlan) {
+      handleSelectPlan(matchedPlan);
+    }
+  };
+
   const handleNewDate = () => {
     setChosenPlan(null);
     setIncomingPartnerTurn(null);
+    setIncomingPartnerCards(null);
     setDeckSeed((s) => s + 97);
     setIosDrawerOpen(false);
+    setMobileDrawerOpen(false);
     if (viewMode === 'mobile') {
       setIosTab('pick');
       setIosSheetState('half');
@@ -634,13 +705,24 @@ export const App: React.FC = () => {
       <main className="workspace">
         {viewMode === 'desktop' ? (
           <section className="desktop-shell" aria-label="You and Me Workspace">
-            {/* Left Sidebar: Calm 2-Tab Plans & Memories */}
+            {mobileDrawerOpen && (
+              <div
+                className="mobile-drawer-scrim"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-hidden="true"
+              />
+            )}
+
+            {/* Left Sidebar: Calm 2-Tab Plans & Memories (becomes slide-over drawer on mobile <= 960px) */}
             <HistorySidebar
               plans={plans}
               activePlanId={chosenPlan?.id}
               memories={memories}
+              isMobileOpen={mobileDrawerOpen}
+              onCloseMobile={() => setMobileDrawerOpen(false)}
               onNewDate={handleNewDate}
               onSelectPlan={handleSelectPlan}
+              onDeletePlan={handleDeletePlan}
               onSelectMemory={handleSelectMemory}
               onOpenNewPolaroid={() => openNewPolaroidFromPlan(chosenPlan)}
               onOpenSettings={() => setSettingsOpen(true)}
@@ -648,6 +730,16 @@ export const App: React.FC = () => {
 
             {/* Center Stage: Calm, Uncluttered Map */}
             <section className="pane pane-map" aria-label="Interactive Map">
+              {/* Mobile-only menu trigger (visible at <= 960px) */}
+              <button
+                type="button"
+                className="mobile-menu-trigger"
+                onClick={() => setMobileDrawerOpen(true)}
+                aria-label="Open Plans, Memories, and Settings menu"
+              >
+                <Menu size={18} strokeWidth={2} aria-hidden="true" />
+              </button>
+
               <DynamicIsland
                 areaLabel={activeLocation.label}
                 theme={settings.theme}
@@ -660,8 +752,14 @@ export const App: React.FC = () => {
                 pinDropMode={pinDropMode}
                 partnerJoined={false}
                 partnerName="Partner"
-                onSelectLocation={(loc) => void applyLocationSelection(loc, false, 'manual', null)}
-                onAutoDetectLocation={() => void handleAutoDetectLocation()}
+                onSelectLocation={(loc) => {
+                  setIncomingPartnerCards(null);
+                  void applyLocationSelection(loc, false, 'manual', null);
+                }}
+                onAutoDetectLocation={() => {
+                  setIncomingPartnerCards(null);
+                  void handleAutoDetectLocation();
+                }}
                 onTogglePinDrop={() => setPinDropMode((v) => !v)}
                 onThemeChange={(theme) => setSettings((prev) => ({ ...prev, theme }))}
                 onFontChange={(fontPairing) => setSettings((prev) => ({ ...prev, fontPairing }))}
@@ -683,13 +781,7 @@ export const App: React.FC = () => {
                 onPickMapLocation={(lat, lng) => void handlePickMapLocation(lat, lng)}
                 onCancelPinDrop={() => setPinDropMode(false)}
                 onToggleSavedOnly={handleToggleSavedOnly}
-                onSelectPlace={(pid) => {
-                  setFocusedPlaceId(pid);
-                  const matchedCard = dealtCards.find((c) => c.id === pid);
-                  if (matchedCard && !chosenPlan) {
-                    handlePickSpot(matchedCard, matchedCard.subtitle, false);
-                  }
-                }}
+                onSelectPlace={handleMapSelectPlace}
                 onSelectMemory={(memId) => {
                   const found = memories.find((m) => m.id === memId);
                   if (found) handleSelectMemory(found);
@@ -704,17 +796,25 @@ export const App: React.FC = () => {
               deckSeed={deckSeed}
               areaLabel={activeLocation.label}
               midpoint={{ lat: activeMidpoint.lat, lng: activeMidpoint.lng }}
+              focusedPlaceId={focusedPlaceId}
               chosenPlan={chosenPlan}
               incomingPartnerTurn={incomingPartnerTurn}
               onVibeFilterChange={(v) => {
+                setIncomingPartnerCards(null);
                 setVibeFilter(v);
                 setChosenPlan(null);
               }}
-              onNeedFreshCards={() => setDeckSeed((s) => s + 97)}
+              onNeedFreshCards={() => {
+                setIncomingPartnerCards(null);
+                setDeckSeed((s) => s + 97);
+              }}
               onFocusCard={(card) => setFocusedPlaceId(card.id)}
               onPickSpot={handlePickSpot}
               onClearChosenPlan={() => setChosenPlan(null)}
-              onClearIncomingTurn={() => setIncomingPartnerTurn(null)}
+              onClearIncomingTurn={() => {
+                setIncomingPartnerTurn(null);
+                setIncomingPartnerCards(null);
+              }}
               onOpenSurpriseInvite={(plan) => setInvitePlan(plan)}
               onOpenSaveMemory={(plan) => openNewPolaroidFromPlan(plan)}
               onToast={showToast}
@@ -743,10 +843,14 @@ export const App: React.FC = () => {
                   partnerJoined={false}
                   partnerName="Partner"
                   isIos={true}
-                  onSelectLocation={(loc) =>
-                    void applyLocationSelection(loc, false, 'manual', null)
-                  }
-                  onAutoDetectLocation={() => void handleAutoDetectLocation()}
+                  onSelectLocation={(loc) => {
+                    setIncomingPartnerCards(null);
+                    void applyLocationSelection(loc, false, 'manual', null);
+                  }}
+                  onAutoDetectLocation={() => {
+                    setIncomingPartnerCards(null);
+                    void handleAutoDetectLocation();
+                  }}
                   onTogglePinDrop={() => setPinDropMode((v) => !v)}
                   onThemeChange={(theme) => setSettings((prev) => ({ ...prev, theme }))}
                   onFontChange={(fontPairing) => setSettings((prev) => ({ ...prev, fontPairing }))}
@@ -780,7 +884,7 @@ export const App: React.FC = () => {
                   onPickMapLocation={(lat, lng) => void handlePickMapLocation(lat, lng)}
                   onCancelPinDrop={() => setPinDropMode(false)}
                   onToggleSavedOnly={handleToggleSavedOnly}
-                  onSelectPlace={(pid) => setFocusedPlaceId(pid)}
+                  onSelectPlace={handleMapSelectPlace}
                   onSelectMemory={(memId) => {
                     const found = memories.find((m) => m.id === memId);
                     if (found) handleSelectMemory(found);
@@ -922,18 +1026,26 @@ export const App: React.FC = () => {
                         deckSeed={deckSeed}
                         areaLabel={activeLocation.label}
                         midpoint={{ lat: activeMidpoint.lat, lng: activeMidpoint.lng }}
+                        focusedPlaceId={focusedPlaceId}
                         chosenPlan={chosenPlan}
                         incomingPartnerTurn={incomingPartnerTurn}
                         compactIos={true}
                         onVibeFilterChange={(v) => {
+                          setIncomingPartnerCards(null);
                           setVibeFilter(v);
                           setChosenPlan(null);
                         }}
-                        onNeedFreshCards={() => setDeckSeed((s) => s + 97)}
+                        onNeedFreshCards={() => {
+                          setIncomingPartnerCards(null);
+                          setDeckSeed((s) => s + 97);
+                        }}
                         onFocusCard={(card) => setFocusedPlaceId(card.id)}
                         onPickSpot={handlePickSpot}
                         onClearChosenPlan={() => setChosenPlan(null)}
-                        onClearIncomingTurn={() => setIncomingPartnerTurn(null)}
+                        onClearIncomingTurn={() => {
+                          setIncomingPartnerTurn(null);
+                          setIncomingPartnerCards(null);
+                        }}
                         onOpenSurpriseInvite={(plan) => setInvitePlan(plan)}
                         onOpenSaveMemory={(plan) => openNewPolaroidFromPlan(plan)}
                         onToast={showToast}
@@ -941,18 +1053,27 @@ export const App: React.FC = () => {
                     ) : (
                       <div style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
                         {plans.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            className="thread-item"
-                            onClick={() => handleSelectPlan(p)}
-                          >
-                            <div className="thread-top">
-                              <span className="thread-title">{p.venueName}</span>
-                              <span className="thread-time tabular">{p.createdAtLabel}</span>
-                            </div>
-                            <span className="thread-sub">{p.neighborhood} · {p.walkMins} min walk</span>
-                          </button>
+                          <div key={p.id} className="plan-list-row">
+                            <button
+                              type="button"
+                              className="thread-item"
+                              onClick={() => handleSelectPlan(p)}
+                            >
+                              <div className="thread-top">
+                                <span className="thread-title">{p.venueName}</span>
+                                <span className="thread-time tabular">{p.createdAtLabel}</span>
+                              </div>
+                              <span className="thread-sub">{p.neighborhood} · {p.walkMins} min walk</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="plan-delete-btn"
+                              aria-label={`Delete saved plan ${p.venueName}`}
+                              onClick={() => handleDeletePlan(p.id)}
+                            >
+                              <Trash2 size={14} strokeWidth={1.9} aria-hidden="true" />
+                            </button>
+                          </div>
                         ))}
                         {memories.map((m) => (
                           <button
@@ -988,9 +1109,7 @@ export const App: React.FC = () => {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
-          initialTab="style"
           onUpdateSettings={setSettings}
-          onToast={showToast}
           onClose={() => setSettingsOpen(false)}
         />
       )}

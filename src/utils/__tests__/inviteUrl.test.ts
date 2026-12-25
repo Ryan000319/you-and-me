@@ -170,4 +170,92 @@ describe('inviteUrl utilities', () => {
     expect(parsePlayFromSearch('?play=not-valid!!!')).toBeNull();
     expect(parsePlayFromSearch('?invite=abc')).toBeNull();
   });
+
+  it('round-trips cardSnapshots compactly through buildPlayShareUrl and parsePlayFromSearch', () => {
+    const playWithSnapshots: PlaySessionPayload = {
+      mode: 'draft',
+      deck: 'rainy-sanctuary',
+      areaLabel: 'Nakameguro',
+      lat: 35.645512,
+      lng: 139.702149,
+      seed: 42,
+      cardIds: ['deal-1', 'deal-2', 'deal-3'],
+      cardSnapshots: [
+        {
+          id: 'deal-1',
+          venueName: 'Matcha Kissa Nori',
+          neighborhood: 'Aobadai',
+          lat: 35.64584,
+          lng: 139.69762,
+          category: 'matcha',
+          walkMins: 8,
+          subtitle: 'Quiet corner tatami seats',
+        },
+        {
+          id: 'deal-2',
+          venueName: 'Menya Tsuki Ramen',
+          neighborhood: 'Kami-Meguro',
+          lat: 35.64321,
+          lng: 139.69918,
+          category: 'ramen',
+          walkMins: 12,
+        },
+        {
+          id: 'deal-3',
+          venueName: 'Bistro Lueur',
+          neighborhood: 'Daikanyama',
+          lat: 35.64899,
+          lng: 139.70341,
+          category: 'fusion',
+          walkMins: 6,
+          subtitle: 'Candlelit wine bar & small plates',
+        },
+      ],
+      turn1: {
+        playerName: 'Ryan',
+        doubleHeartId: 'deal-1',
+        goldenVetoId: 'deal-2',
+        plotTwistId: 'tw-window',
+      },
+    };
+
+    const url = buildPlayShareUrl(playWithSnapshots);
+    const parsedUrl = new URL(url);
+    expect(parsedUrl.origin).toBe('https://you-and-me.pages.dev');
+
+    const recovered = parsePlayFromSearch(parsedUrl.search);
+    expect(recovered).not.toBeNull();
+    expect(recovered?.cardSnapshots).toEqual([
+      {
+        id: 'deal-1',
+        venueName: 'Matcha Kissa Nori',
+        neighborhood: 'Aobadai',
+        lat: 35.6458,
+        lng: 139.6976,
+        category: 'matcha',
+        walkMins: 8,
+        subtitle: 'Quiet corner tatami seats',
+      },
+      {
+        id: 'deal-2',
+        venueName: 'Menya Tsuki Ramen',
+        neighborhood: 'Kami-Meguro',
+        lat: 35.6432,
+        lng: 139.6992,
+        category: 'ramen',
+        walkMins: 12,
+      },
+      {
+        id: 'deal-3',
+        venueName: 'Bistro Lueur',
+        neighborhood: 'Daikanyama',
+        lat: 35.649,
+        lng: 139.7034,
+        category: 'fusion',
+        walkMins: 6,
+        subtitle: 'Candlelit wine bar & small plates',
+      },
+    ]);
+    expect(recovered?.turn1).toEqual(playWithSnapshots.turn1);
+  });
 });

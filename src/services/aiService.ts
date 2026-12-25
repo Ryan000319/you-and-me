@@ -1598,7 +1598,10 @@ async function callGeminiWithGrounding(
         },
       ],
       ...(useJsonMime
-        ? { generationConfig: { responseMimeType: 'application/json' } }
+        ? {
+            tools: [{ google_search: {} }],
+            generationConfig: { responseMimeType: 'application/json' },
+          }
         : {}),
     });
 
@@ -1628,6 +1631,13 @@ async function callGeminiWithGrounding(
       headers,
       body: buildRequestBody(true),
     });
+    if (response.status === 400) {
+      response = await fetchWithTimeout(buildEndpoint('gemini-3.5-flash-lite'), timeoutMs, {
+        method: 'POST',
+        headers,
+        body: buildRequestBody(false),
+      });
+    }
   }
 
   if (!response.ok) {
@@ -1728,7 +1738,7 @@ async function callAnthropic(
   timeoutMs = 20000,
 ): Promise<ProviderCallResult> {
   const payload = JSON.stringify({
-    model: model || 'claude-3-5-sonnet-latest',
+    model: model || 'claude-sonnet-4-5',
     max_tokens: 1400,
     system: systemInstruction,
     messages: [{ role: 'user', content: userPrompt }],

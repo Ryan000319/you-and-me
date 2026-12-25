@@ -2,6 +2,8 @@ import type {
   DateInvitePayload,
   GameDeckKey,
   Place,
+  PlaceCategory,
+  PlayCardSnapshot,
   PlayerDraftTurn,
   PlaySessionPayload,
   TableRoomPayload,
@@ -44,7 +46,7 @@ function getBaseOriginUrl(): string {
   if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
     return `${window.location.origin}${window.location.pathname}`;
   }
-  return 'https://youandme.app/';
+  return 'https://you-and-me.pages.dev/';
 }
 
 export function buildInviteShareUrl(payload: DateInvitePayload, baseUrl?: string): string {
@@ -129,7 +131,19 @@ const DECK_INDEX: GameDeckKey[] = [
   'custom-ai',
 ];
 
+const CATEGORY_INDEX: PlaceCategory[] = [
+  'matcha',
+  'ramen',
+  'pasta',
+  'bistro',
+  'dessert',
+  'rooftop',
+  'brunch',
+  'fusion',
+];
+
 type PackedTurn = [string, string, string, string];
+type PackedCardSnapshot = [string, string, string, number, number, number, number, string?];
 
 interface PackedPlaySession {
   m: 0 | 1;
@@ -139,6 +153,7 @@ interface PackedPlaySession {
   ln: number;
   s: number;
   c: string[];
+  cs?: PackedCardSnapshot[];
   t1?: PackedTurn;
   t2?: PackedTurn;
   r?: string;
@@ -146,6 +161,62 @@ interface PackedPlaySession {
   dv?: string;
   s1?: string;
   s2?: string;
+}
+
+function packCardSnapshots(
+  snapshots?: PlayCardSnapshot[],
+): PackedCardSnapshot[] | undefined {
+  if (!snapshots || snapshots.length === 0) return undefined;
+  return snapshots.slice(0, 5).map((snap) => {
+    const catIdx = Math.max(0, CATEGORY_INDEX.indexOf(snap.category));
+    const tuple: PackedCardSnapshot = [
+      snap.id.slice(0, 32),
+      snap.venueName.slice(0, 48),
+      snap.neighborhood.slice(0, 32),
+      Math.round(snap.lat * 10000) / 10000,
+      Math.round(snap.lng * 10000) / 10000,
+      catIdx,
+      Math.max(0, Math.round(snap.walkMins)),
+    ];
+    if (snap.subtitle) {
+      tuple.push(snap.subtitle.slice(0, 72));
+    }
+    return tuple;
+  });
+}
+
+function unpackCardSnapshots(raw: unknown): PlayCardSnapshot[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const parsed: PlayCardSnapshot[] = [];
+  for (const item of raw.slice(0, 5)) {
+    if (!Array.isArray(item) || item.length < 7) continue;
+    const lat = Number(item[3]);
+    const lng = Number(item[4]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const catIdx = Number(item[5]);
+    const category =
+      Number.isInteger(catIdx) && catIdx >= 0 && catIdx < CATEGORY_INDEX.length
+        ? CATEGORY_INDEX[catIdx]
+        : 'bistro';
+    const walkRaw = Number(item[6]);
+    const walkMins = Number.isFinite(walkRaw) ? Math.max(0, Math.round(walkRaw)) : 10;
+    const snapshot: PlayCardSnapshot = {
+      id: String(item[0] ?? ''),
+      venueName: String(item[1] ?? ''),
+      neighborhood: String(item[2] ?? ''),
+      lat,
+      lng,
+      category,
+      walkMins,
+    };
+    if (typeof item[7] === 'string' && item[7]) {
+      snapshot.subtitle = item[7];
+    }
+    if (snapshot.venueName) {
+      parsed.push(snapshot);
+    }
+  }
+  return parsed.length > 0 ? parsed : undefined;
 }
 
 function packTurn(turn?: PlayerDraftTurn): PackedTurn | undefined {
@@ -187,6 +258,8 @@ export function buildPlayShareUrl(
     c: payload.cardIds.slice(0, 5),
   };
 
+  const cs = packCardSnapshots(payload.cardSnapshots);
+  if (cs) packed.cs = cs;
   const t1 = packTurn(payload.turn1);
   if (t1) packed.t1 = t1;
   const t2 = packTurn(payload.turn2);
@@ -219,6 +292,7 @@ export function parsePlayFromSearch(search: string): PlaySessionPayload | null {
     const cardIds = Array.isArray(raw.c)
       ? raw.c.map((item) => String(item)).filter(Boolean)
       : [];
+    const cardSnapshots = unpackCardSnapshots(raw.cs);
     return {
       mode: raw.m === 1 ? 'surprise' : 'draft',
       deck,
@@ -227,6 +301,7 @@ export function parsePlayFromSearch(search: string): PlaySessionPayload | null {
       lng: raw.ln,
       seed: typeof raw.s === 'number' && Number.isFinite(raw.s) ? raw.s : 1,
       cardIds,
+      ...(cardSnapshots ? { cardSnapshots } : {}),
       turn1: unpackTurn(raw.t1),
       turn2: unpackTurn(raw.t2),
       roomId: typeof raw.r === 'string' ? raw.r : undefined,

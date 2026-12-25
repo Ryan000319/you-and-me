@@ -68,13 +68,74 @@ interface RawCandidate {
   richness: number;
 }
 
-const USER_AGENT = 'YouAndMeApp/1.0 (+https://you-and-me-6yk.pages.dev)';
+const USER_AGENT = 'YouAndMeApp/1.0 (+https://you-and-me.pages.dev)';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+const STATIC_ALLOWED_ORIGINS = new Set([
+  'https://you-and-me.pages.dev',
+  'https://you-and-me-6yk.pages.dev',
+  'https://youandme.app',
+]);
+
+function isAllowedOrigin(origin: string, requestUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== origin || parsed.username || parsed.password) {
+    return false;
+  }
+  try {
+    if (parsed.origin === new URL(requestUrl).origin) {
+      return true;
+    }
+  } catch {
+    // Ignore malformed request URL
+  }
+  if (STATIC_ALLOWED_ORIGINS.has(parsed.origin)) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'https:' &&
+    !parsed.port &&
+    /^[a-z0-9-]+(\.[a-z0-9-]+)*\.you-and-me\.pages\.dev$/i.test(parsed.hostname)
+  ) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildCorsHeaders(request: Request): {
+  headers: Record<string, string>;
+  originAllowed: boolean;
+} {
+  const origin = request.headers.get('Origin')?.trim() || '';
+  const base: Record<string, string> = {
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  };
+  if (!origin) {
+    return { headers: base, originAllowed: true };
+  }
+  if (isAllowedOrigin(origin, request.url)) {
+    return {
+      headers: {
+        ...base,
+        'Access-Control-Allow-Origin': origin,
+      },
+      originAllowed: true,
+    };
+  }
+  return { headers: { Vary: 'Origin' }, originAllowed: false };
+}
 
 const CATEGORY_CYCLE: PlaceCategory[] = [
   'matcha',
@@ -85,13 +146,17 @@ const CATEGORY_CYCLE: PlaceCategory[] = [
   'fusion',
 ];
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  corsHeaders: Record<string, string>,
+  status = 200,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'public, max-age=120',
-      ...CORS_HEADERS,
+      'Cache-Control': status === 200 ? 'public, max-age=120' : 'no-store',
+      ...corsHeaders,
     },
   });
 }
@@ -709,11 +774,16 @@ function deduplicateAndRank(
   });
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
+  if (!cors.originAllowed) {
+    return jsonResponse({ error: 'Origin not allowed.' }, cors.headers, 403);
+  }
+  return new Response(null, { status: 204, headers: cors.headers });
 }
 
 export async function onRequestGet(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
   const url = new URL(context.request.url);
   const lat = Number(url.searchParams.get('lat'));
   const lng = Number(url.searchParams.get('lng'));
@@ -728,44 +798,59 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     Math.abs(lat) > 90 ||
     Math.abs(lng) > 180
   ) {
-    return jsonResponse({ error: 'Valid lat and lng query parameters are required.' }, 400);
+    return jsonResponse(
+      { error: 'Valid lat and lng query parameters are required.' },
+      cors.headers,
+      400,
+    );
   }
 
-  let [nomRes, photonRes, overpassRes] = await Promise.all([
-    queryNominatim(lat, lng, q, area),
+  // Respect Nominatim's 1 req/s usage policy: at most one Nominatim query per request
+  const [photonRes, overpassRes, nomRes] = await Promise.all([
     queryPhoton(lat, lng, q, area),
     queryOverpassMirrors(lat, lng, q, area),
+    queryNominatim(lat, lng, q, area),
   ]);
 
   let combined = [...nomRes, ...photonRes, ...overpassRes];
 
-  // If a narrow craving query in a smaller town returned few hits, run a wider local sweep
-  // so users get a full list of real nearby restaurants, cafes, and bakeries.
+  // If a narrow craving query in a smaller town returned few hits, widen via Photon
+  // instead of fanning out additional parallel Nominatim calls.
   if (combined.length < 8 && q) {
-    const [broadNomRest, broadNomCafe, broadNomFood, broadPhoton] = await Promise.all([
-      queryNominatim(lat, lng, 'restaurant', area, 0.085),
-      queryNominatim(lat, lng, 'cafe', area, 0.085),
-      queryNominatim(lat, lng, 'bakery', area, 0.085),
+    const [broadPhotonRest, broadPhotonCafe, broadPhotonBakery] = await Promise.all([
       queryPhoton(lat, lng, 'restaurant', area),
+      queryPhoton(lat, lng, 'cafe', area),
+      queryPhoton(lat, lng, 'bakery', area),
     ]);
-    combined = [...combined, ...broadNomRest, ...broadNomCafe, ...broadNomFood, ...broadPhoton];
+    combined = [
+      ...combined,
+      ...broadPhotonRest,
+      ...broadPhotonCafe,
+      ...broadPhotonBakery,
+    ];
   }
 
   const places = deduplicateAndRank(combined, lat, lng, q, limit);
 
   if (places.length > 0) {
-    return jsonResponse({
-      places,
-      source: 'live-osm',
-      query: q,
-      area,
-    });
+    return jsonResponse(
+      {
+        places,
+        source: 'live-osm',
+        query: q,
+        area,
+      },
+      cors.headers,
+    );
   }
 
-  return jsonResponse({
-    places: [],
-    source: 'fallback',
-    query: q,
-    area,
-  });
+  return jsonResponse(
+    {
+      places: [],
+      source: 'fallback',
+      query: q,
+      area,
+    },
+    cors.headers,
+  );
 }

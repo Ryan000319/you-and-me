@@ -24,9 +24,9 @@
 ## 2. Artisanal Brand Craft, Iconography & Microcopy
 
 ### Bespoke Brand Assets
-- **Watercolor Clinking-Teacups Emblem** (`../mockups/images/brand-emblem.png`):
+- **Watercolor Clinking-Teacups Emblem** (`../public/images/brand-emblem.png`):
   Two delicate hand-painted teacups clinking warmly, housed inside a circular cream medallion (`32×32px`) with a `1px` dusty-rose rim (`mix-blend-mode: multiply` on light themes; soft cream medallion backing in *Starlit Lavender*) beside the curved serif **You & Me** wordmark.
-- **Embossed Pastel Wax Seal** (`../mockups/images/date-seal.png`):
+- **Embossed Pastel Wax Seal** (`../public/images/date-seal.png`):
   A tactile botanical-heart wax seal (`44×44px–52×52px`) stamped onto the **Date Invite** keepsake card. At rest during composition it sits softly translucent; upon tapping `Count me in`, it blooms into full embossed relief alongside the `Accepted · Added to Our Dates` ribbon.
 
 ### `1.5px` Culinary & Romantic SVG Icon Family
@@ -176,7 +176,7 @@ All ratings (`4.9`), distances (`12 min`), review counts (`1.8k`), and invitatio
 - **Selected / Active Capsule**: Blooms into `--accent-primary` (dusty peony rose `#DF6C88` / coral-blush `#E07464` / rose-quartz `#F29CB4` — **never black**) with crisp light/dark-plum ink, gentle `scale(1.07)` spring lift (`cubic-bezier(0.34, 1.56, 0.64, 1)`), and a `4px` blush halo (`0 0 0 4px var(--accent-primary-soft)`).
 
 ### Soft Framed Food Photography & Social Proof Chips
-- **Authentic Photography**: `16:10` real dish photos (`../mockups/images/foods/{ramen,matcha,pasta,bistro}.jpg`) framed with `14px` rounded corners, soft warm gradient placeholders, and an optional frosted rose-cream price/open pill.
+- **Authentic Photography**: `16:10` real dish photos (`../public/images/foods/{ramen,matcha,pasta,bistro}.jpg`) framed with `14px` rounded corners, soft warm gradient placeholders, and an optional frosted rose-cream price/open pill.
 - **Friendly Understated Social Chips**: `25px`-tall rounded pills (`border-radius: 999px`, `--bg-subtle` fill, `1px solid var(--border-hairline)`) combining a clean `1.5px` platform SVG icon with concise `tabular-nums` social proof (`Google · 4.9 (1.4k)`, `Xiaohongshu · 1.8k saves`, `TikTok · Handmade yuzu ramen`, `Instagram · Canal terrace`, `Facebook · Neighborhood favorite`), dynamically filtered by **Settings → Connected Social Apps**.
 
 ---
@@ -217,7 +217,7 @@ Opened via `Send Date Invite` on any Place Detail Card, the live stationery prev
 ╰─────────────────────────────────────────────╯
 ```
 
-- **Keepsake Details**: Delicate corner notches / double-hairline botanical border, soft blush ribbon (`A Little Date For Two`), live-updating italic personal note, and the embossed pastel wax seal (`../mockups/images/date-seal.png`).
+- **Keepsake Details**: Delicate corner notches / double-hairline botanical border, soft blush ribbon (`A Little Date For Two`), live-updating italic personal note, and the embossed pastel wax seal (`../public/images/date-seal.png`).
 - **RSVP & Calendar Flow**: Tapping `Count me in` highlights the embossed wax seal, unveils a pistachio/rose-quartz `Accepted · Saved to Our Dates` ribbon, and drops a keepsake confirmation card into the shared chat; `Copy Invite Link` and RFC 5545 `Download .ics` let couples add the date to Apple or Google Calendar in one tap.
 
 ---
@@ -240,22 +240,22 @@ Opened via `Send Date Invite` on any Place Detail Card, the live stationery prev
 ## 8. Visual Concept & Artisanal Asset References
 
 ### Desktop 3-Pane Concept — *Blush Patisserie*
-![You & Me Desktop 3-Pane Romantic Soft Boutique Mockup in Blush Patisserie](../mockups/images/desktop-romantic-patisserie.png)
+![You & Me Desktop 3-Pane Romantic Soft Boutique Mockup in Blush Patisserie](./images/desktop-romantic-patisserie.png)
 
 - **Highlights**: Vanilla-blush `#FFF7F5` and rose-cream `#FDF0EE` 3-pane sanctuary with watercolor teacup medallion, `Our Date Ideas` & `Ask Together` mixer, sakura-canal map with dashed couple path to the glowing heart midpoint, pillowy dusty-rose culinary pins, real food photography Place Card, and warm 3-way co-planning chat.
 
 ### iOS Mobile Concept — *Blush Patisserie*
-![You & Me iOS Mobile Romantic Soft Boutique Mockup in Blush Patisserie](../mockups/images/ios-romantic-patisserie.png)
+![You & Me iOS Mobile Romantic Soft Boutique Mockup in Blush Patisserie](./images/ios-romantic-patisserie.png)
 
 - **Highlights**: iPhone viewport with full-bleed pastel sakura map, non-overlapping pillowy culinary capsules & `Halfway for us` heart midpoint, frosted blush header pills, and a soft rounded bottom sheet with unclipped `Save Together` and `Send Date Invite` actions.
 
 ### Artisanal Brand & Photography Assets
-- `../mockups/images/brand-emblem.png` — Watercolor clinking-teacups brand medallion
-- `../mockups/images/date-seal.png` — Embossed pastel botanical-heart wax seal for Date Invites
-- `../mockups/images/foods/ramen.jpg` — Yuzu shio ramen in ceramic bowl
-- `../mockups/images/foods/matcha.jpg` — Ceremonial matcha latte & patisserie sweet
-- `../mockups/images/foods/pasta.jpg` — Handmade pasta for two
-- `../mockups/images/foods/bistro.jpg` — Candlelit small plates & wine
+- `../public/images/brand-emblem.png` — Watercolor clinking-teacups brand medallion
+- `../public/images/date-seal.png` — Embossed pastel botanical-heart wax seal for Date Invites
+- `../public/images/foods/ramen.jpg` — Yuzu shio ramen in ceramic bowl
+- `../public/images/foods/matcha.jpg` — Ceremonial matcha latte & patisserie sweet
+- `../public/images/foods/pasta.jpg` — Handmade pasta for two
+- `../public/images/foods/bistro.jpg` — Candlelit small plates & wine
 
 
 ---

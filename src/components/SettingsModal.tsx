@@ -1,38 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import {
-  X,
-  ExternalLink,
-  ShieldCheck,
-  CheckCircle2,
-  AlertCircle,
-  Loader2,
-  Radio,
-  Trash2,
-  Eye,
-  EyeOff,
-  RefreshCw,
-  ChevronDown,
-  ChevronRight,
-} from 'lucide-react';
-import {
-  PROVIDER_META,
-  fetchProviderModels,
-  isProviderConfigured,
-  testProviderConnection,
-} from '../services/aiService';
-import {
-  getSyncMode,
-  testFirebaseConnection,
-  type SyncMode,
-} from '../services/roomSync';
-import {
-  clearFirebaseConfig,
-  loadFirebaseConfig,
-  saveFirebaseConfig,
-  type FirebaseWebConfig,
-} from '../services/storage';
+import React, { useEffect, useRef } from 'react';
+import { X, ShieldCheck, Palette, Type } from 'lucide-react';
 import type {
-  AiProviderKey,
   AppSettings,
   FontPairingKey,
   ThemeKey,
@@ -40,288 +8,60 @@ import type {
 
 interface SettingsModalProps {
   settings: AppSettings;
-  initialTab?: 'apps' | 'ai' | 'style';
   onUpdateSettings: (next: AppSettings) => void;
-  onSyncModeChange?: () => void;
-  onToast: (msg: string) => void;
   onClose: () => void;
-}
-
-interface ConnectionTestState {
-  status: 'idle' | 'testing' | 'ok' | 'error';
-  message?: string;
-  latencyMs?: number;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
-  initialTab = 'style',
   onUpdateSettings,
-  onSyncModeChange,
-  onToast,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'style' | 'ai'>(
-    initialTab === 'ai' ? 'ai' : 'style',
-  );
-  const [providerTests, setProviderTests] = useState<
-    Partial<Record<AiProviderKey, ConnectionTestState>>
-  >({});
-  const [revealedKeys, setRevealedKeys] = useState<
-    Partial<Record<AiProviderKey, boolean>>
-  >({});
-  const [fetchedModels, setFetchedModels] = useState<
-    Partial<Record<AiProviderKey, string[]>>
-  >({});
-  const [fetchingModels, setFetchingModels] = useState<
-    Partial<Record<AiProviderKey, boolean>>
-  >({});
-  const [customModelMode, setCustomModelMode] = useState<
-    Partial<Record<AiProviderKey, boolean>>
-  >({});
-
-  const initialFb = loadFirebaseConfig();
-  const [fbApiKey, setFbApiKey] = useState(initialFb?.apiKey || '');
-  const [fbProjectId, setFbProjectId] = useState(initialFb?.projectId || '');
-  const [fbAppId, setFbAppId] = useState(initialFb?.appId || '');
-  const [fbAuthDomain, setFbAuthDomain] = useState(initialFb?.authDomain || '');
-  const [syncMode, setSyncMode] = useState<SyncMode>(() => getSyncMode());
-  const [showSyncSetup, setShowSyncSetup] = useState<boolean>(
-    () => getSyncMode() === 'firebase',
-  );
-  const [fbTestState, setFbTestState] = useState<ConnectionTestState>({
-    status: 'idle',
-  });
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const pressedOutsideRef = useRef(false);
 
   useEffect(() => {
-    setActiveTab(initialTab === 'ai' ? 'ai' : 'style');
-  }, [initialTab]);
-
-  const setProviderKey = (provider: AiProviderKey, value: string) => {
-    const trimmed = value.trim();
-    const shouldAutoActivate = trimmed.length > 0 && provider !== 'demo';
-    const nextSettings: AppSettings = {
-      ...settings,
-      ...(shouldAutoActivate ? { activeProvider: provider } : {}),
-      providerKeys: {
-        ...settings.providerKeys,
-        [provider]: trimmed,
-      },
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function' && !dialog.open) {
+      dialog.showModal();
+    }
+    const handleCancel = (e: Event) => {
+      e.preventDefault();
+      onClose();
     };
-    onUpdateSettings(nextSettings);
-    setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
-
-    if (
-      provider === 'gemini' &&
-      (trimmed.startsWith('AQ.') || trimmed.startsWith('AIza')) &&
-      trimmed.length >= 25
-    ) {
-      void handleTestProvider('gemini', nextSettings);
-      void handleFetchModels('gemini', nextSettings);
-    }
-  };
-
-  const clearProviderKey = (provider: AiProviderKey) => {
-    const nextKeys = { ...settings.providerKeys };
-    delete nextKeys[provider];
-    onUpdateSettings({
-      ...settings,
-      activeProvider:
-        settings.activeProvider === provider ? 'demo' : settings.activeProvider,
-      providerKeys: nextKeys,
-    });
-    setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
-    onToast('Removed saved API key.');
-  };
-
-  const setProviderModel = (provider: AiProviderKey, modelId: string) => {
-    onUpdateSettings({
-      ...settings,
-      providerModels: {
-        ...settings.providerModels,
-        [provider]: modelId,
-      },
-    });
-    setProviderTests((prev) => ({ ...prev, [provider]: { status: 'idle' } }));
-  };
-
-  const handleFetchModels = async (
-    provider: AiProviderKey,
-    overrideSettings?: AppSettings,
-  ) => {
-    const activeSettings = overrideSettings || settings;
-    setFetchingModels((prev) => ({ ...prev, [provider]: true }));
-    try {
-      const result = await fetchProviderModels(provider, activeSettings);
-      setFetchedModels((prev) => ({ ...prev, [provider]: result.models }));
-      if (result.ok) {
-        setProviderTests((prev) => ({
-          ...prev,
-          [provider]:
-            prev[provider]?.status === 'ok'
-              ? prev[provider]
-              : { status: 'ok', message: result.message },
-        }));
-      } else if (!overrideSettings) {
-        setProviderTests((prev) => ({
-          ...prev,
-          [provider]: { status: 'error', message: result.message },
-        }));
+    dialog.addEventListener('cancel', handleCancel);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      if (dialog.open) {
+        dialog.close();
       }
-    } finally {
-      setFetchingModels((prev) => ({ ...prev, [provider]: false }));
-    }
-  };
-
-  const selectProvider = (provider: AiProviderKey) => {
-    onUpdateSettings({
-      ...settings,
-      activeProvider: provider,
-    });
-    onToast(
-      provider === 'demo'
-        ? 'Using free local map spots.'
-        : 'Custom AI ideas enabled.',
-    );
-  };
-
-  const handleTestProvider = async (
-    provider: AiProviderKey,
-    overrideSettings?: AppSettings,
-  ) => {
-    const activeSettings = overrideSettings || settings;
-    setProviderTests((prev) => ({
-      ...prev,
-      [provider]: { status: 'testing', message: 'Testing connection...' },
-    }));
-    try {
-      const result = await testProviderConnection(provider, activeSettings);
-      if (
-        result.ok &&
-        result.resolvedModel &&
-        activeSettings.providerModels[provider] !== result.resolvedModel
-      ) {
-        onUpdateSettings({
-          ...activeSettings,
-          providerModels: {
-            ...activeSettings.providerModels,
-            [provider]: result.resolvedModel,
-          },
-        });
-      }
-      setProviderTests((prev) => ({
-        ...prev,
-        [provider]: {
-          status: result.ok ? 'ok' : 'error',
-          message: result.ok
-            ? `${result.message} · ${result.latencyMs}ms`
-            : result.message,
-          latencyMs: result.latencyMs,
-        },
-      }));
-    } catch (err) {
-      setProviderTests((prev) => ({
-        ...prev,
-        [provider]: {
-          status: 'error',
-          message:
-            err instanceof Error ? err.message : 'Connection test failed.',
-        },
-      }));
-    }
-  };
-
-  const buildDraftFirebaseConfig = (): FirebaseWebConfig | null => {
-    const apiKey = fbApiKey.trim();
-    const projectId = fbProjectId.trim();
-    const appId = fbAppId.trim();
-    if (!apiKey || !projectId || !appId) return null;
-    return {
-      apiKey,
-      projectId,
-      appId,
-      authDomain: fbAuthDomain.trim() || `${projectId}.firebaseapp.com`,
     };
-  };
-
-  const handleSaveFirebase = () => {
-    const draft = buildDraftFirebaseConfig();
-    if (!draft) {
-      onToast('Enter API Key, Project ID, and App ID to save live sync.');
-      return;
-    }
-    saveFirebaseConfig(draft);
-    setFbAuthDomain(draft.authDomain);
-    setSyncMode(getSyncMode());
-    setFbTestState({ status: 'idle' });
-    onSyncModeChange?.();
-    onToast('Saved live 2-phone sync settings.');
-  };
-
-  const handleTestFirebase = async () => {
-    const draft =
-      buildDraftFirebaseConfig() || loadFirebaseConfig() || undefined;
-    setFbTestState({ status: 'testing', message: 'Testing sync...' });
-    const result = await testFirebaseConnection(draft);
-    setFbTestState({
-      status: result.ok ? 'ok' : 'error',
-      message: result.ok
-        ? `Connected (${result.latencyMs}ms)`
-        : result.message,
-      latencyMs: result.latencyMs,
-    });
-  };
-
-  const handleClearFirebase = () => {
-    clearFirebaseConfig();
-    setFbApiKey('');
-    setFbProjectId('');
-    setFbAppId('');
-    setFbAuthDomain('');
-    setSyncMode(getSyncMode());
-    setFbTestState({ status: 'idle' });
-    onSyncModeChange?.();
-    onToast('Cleared live sync settings.');
-  };
-
-  const geminiMeta = PROVIDER_META.gemini;
-  const isGeminiActive = settings.activeProvider === 'gemini';
-  const geminiKey = settings.providerKeys.gemini || '';
-  const hasGeminiKey = isProviderConfigured('gemini', settings);
-  const geminiModel =
-    settings.providerModels.gemini || geminiMeta.defaultModel;
-  const geminiTest = providerTests.gemini;
-  const isKeyVisible = Boolean(revealedKeys.gemini);
-  const isFetchingGemini = Boolean(fetchingModels.gemini);
-  const isCustomGeminiModel = Boolean(customModelMode.gemini);
-  const geminiModelOptions = Array.from(
-    new Set(
-      [
-        geminiModel,
-        ...(fetchedModels.gemini || []),
-        ...geminiMeta.suggestedModels,
-      ].filter(Boolean),
-    ),
-  );
+  }, [onClose]);
 
   return (
-    <div
-      className="modal-scrim"
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      className="native-modal-dialog is-md"
       aria-labelledby="settingsModalTitle"
+      onPointerDown={(e) => {
+        pressedOutsideRef.current = e.target === dialogRef.current;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (pressedOutsideRef.current && e.target === dialogRef.current) {
+          onClose();
+        }
+        pressedOutsideRef.current = false;
       }}
     >
-      <div className="modal-box">
+      <div className="modal-box" style={{ width: '100%', maxHeight: '100%' }}>
         <div className="modal-head">
           <div>
             <h2 id="settingsModalTitle" className="modal-title">
               Settings
             </h2>
             <p className="modal-sub">
-              Choose your theme and font, or optionally add custom AI date ideas.
+              Customize your theme and font pairing for tonight’s date.
             </p>
           </div>
           <button
@@ -330,534 +70,97 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={onClose}
             aria-label="Close Settings"
           >
-            <X size={16} strokeWidth={1.85} />
+            <X size={16} strokeWidth={1.85} aria-hidden="true" />
           </button>
-        </div>
-
-        <div style={{ padding: '12px 22px 0' }}>
-          <div className="segmented" role="tablist" aria-label="Settings sections">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'style'}
-              className={`seg-btn${activeTab === 'style' ? ' is-active' : ''}`}
-              onClick={() => setActiveTab('style')}
-            >
-              Look &amp; Feel
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'ai'}
-              className={`seg-btn${activeTab === 'ai' ? ' is-active' : ''}`}
-              onClick={() => setActiveTab('ai')}
-            >
-              Optional AI &amp; Sync
-            </button>
-          </div>
         </div>
 
         <div className="modal-body">
-          {activeTab === 'style' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-              <div>
-                <div className="field-label">Color Theme</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                  {(
-                    [
-                      ['patisserie', 'Blush Patisserie'],
-                      ['peach', 'Peach Milk & Honey'],
-                      ['lavender', 'Starlit Lavender'],
-                    ] as [ThemeKey, string][]
-                  ).map(([k, lbl]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      className={settings.theme === k ? 'btn-primary' : 'btn-soft'}
-                      style={{ minHeight: 44 }}
-                      onClick={() => onUpdateSettings({ ...settings, theme: k })}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            <div>
+              <div
+                className="field-label"
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                <Palette size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Color Theme</span>
               </div>
-
-              <div>
-                <div className="field-label">Font Style</div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                  {(
-                    [
-                      ['quicksand', 'Quicksand (Cozy)'],
-                      ['fredoka', 'Fredoka (Playful)'],
-                      ['mplus', 'M PLUS Rounded (Cafe)'],
-                    ] as [FontPairingKey, string][]
-                  ).map(([k, lbl]) => (
-                    <button
-                      key={k}
-                      type="button"
-                      className={
-                        settings.fontPairing === k ? 'btn-primary' : 'btn-soft'
-                      }
-                      style={{ minHeight: 44 }}
-                      onClick={() =>
-                        onUpdateSettings({ ...settings, fontPairing: k })
-                      }
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {activeTab === 'ai' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              {/* Optional Custom AI Ideas */}
-              <div className={`settings-card${isGeminiActive ? ' is-active' : ''}`}>
-                <div className="settings-card-row">
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 16 }}>
-                      Custom AI Ideas (Optional)
-                    </div>
-                    <div style={{ fontSize: 13.5, color: 'var(--ink-secondary)' }}>
-                      Works free without a key. Add a free Google Gemini key if you want custom AI-written date ideas.
-                    </div>
-                  </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                {(
+                  [
+                    ['patisserie', 'Blush Patisserie'],
+                    ['peach', 'Peach Milk & Honey'],
+                    ['lavender', 'Starlit Lavender'],
+                  ] as [ThemeKey, string][]
+                ).map(([k, lbl]) => (
                   <button
+                    key={k}
                     type="button"
-                    className={isGeminiActive ? 'btn-primary' : 'btn-soft'}
-                    style={{ minHeight: 38, padding: '0 14px', flexShrink: 0 }}
-                    onClick={() => selectProvider(isGeminiActive ? 'demo' : 'gemini')}
+                    aria-pressed={settings.theme === k}
+                    className={settings.theme === k ? 'btn-primary' : 'btn-soft'}
+                    style={{ minHeight: 44 }}
+                    onClick={() => onUpdateSettings({ ...settings, theme: k })}
                   >
-                    {isGeminiActive ? 'On' : 'Use AI'}
+                    {lbl}
                   </button>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                    }}
-                  >
-                    <label
-                      className="field-label"
-                      htmlFor="key-gemini"
-                      style={{ marginBottom: 0, fontSize: 14 }}
-                    >
-                      Google Gemini API Key
-                    </label>
-                    <a
-                      href={geminiMeta.docsUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="step-url-link"
-                      style={{ fontSize: 13 }}
-                    >
-                      <span>Get a free key</span>
-                      <ExternalLink size={12} strokeWidth={2} />
-                    </a>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                    <input
-                      id="key-gemini"
-                      className="cute-input"
-                      type={isKeyVisible ? 'text' : 'password'}
-                      value={geminiKey}
-                      onChange={(e) => setProviderKey('gemini', e.target.value)}
-                      placeholder={geminiMeta.keyPlaceholder}
-                      style={{ flex: 1 }}
-                    />
-                    <button
-                      type="button"
-                      className="btn-soft"
-                      style={{ minHeight: 38, padding: '0 10px', flexShrink: 0 }}
-                      aria-label={isKeyVisible ? 'Hide API key' : 'Show API key'}
-                      onClick={() =>
-                        setRevealedKeys((prev) => ({
-                          ...prev,
-                          gemini: !prev.gemini,
-                        }))
-                      }
-                    >
-                      {isKeyVisible ? (
-                        <EyeOff size={15} strokeWidth={1.9} />
-                      ) : (
-                        <Eye size={15} strokeWidth={1.9} />
-                      )}
-                    </button>
-                    {geminiKey.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn-soft"
-                        style={{ minHeight: 38, padding: '0 10px', flexShrink: 0 }}
-                        aria-label="Clear API key"
-                        onClick={() => clearProviderKey('gemini')}
-                      >
-                        <Trash2 size={15} strokeWidth={1.9} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {hasGeminiKey && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 8,
-                      }}
-                    >
-                      <label
-                        className="field-label"
-                        htmlFor="model-gemini"
-                        style={{ marginBottom: 0, fontSize: 13.5 }}
-                      >
-                        Model
-                      </label>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <button
-                          type="button"
-                          className="step-url-link"
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            padding: 0,
-                            cursor: 'pointer',
-                          }}
-                          onClick={() =>
-                            setCustomModelMode((prev) => ({
-                              ...prev,
-                              gemini: !prev.gemini,
-                            }))
-                          }
-                        >
-                          <span>{isCustomGeminiModel ? 'Use list' : 'Custom ID'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-soft"
-                          style={{ height: 30, padding: '0 10px', fontSize: 12.5 }}
-                          disabled={isFetchingGemini}
-                          onClick={() => void handleFetchModels('gemini')}
-                        >
-                          <RefreshCw
-                            size={12}
-                            strokeWidth={2}
-                            className={isFetchingGemini ? 'spin-icon' : undefined}
-                          />
-                          <span>{isFetchingGemini ? 'Loading...' : 'Refresh'}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {isCustomGeminiModel ? (
-                      <input
-                        id="model-gemini"
-                        className="cute-input"
-                        type="text"
-                        value={geminiModel}
-                        onChange={(e) => setProviderModel('gemini', e.target.value)}
-                        placeholder={geminiMeta.defaultModel}
-                      />
-                    ) : (
-                      <select
-                        id="model-gemini"
-                        className="cute-input"
-                        value={geminiModel}
-                        onChange={(e) => {
-                          if (e.target.value === '__custom__') {
-                            setCustomModelMode((prev) => ({ ...prev, gemini: true }));
-                          } else {
-                            setProviderModel('gemini', e.target.value);
-                          }
-                        }}
-                      >
-                        {geminiModelOptions.map((modelId) => (
-                          <option key={modelId} value={modelId}>
-                            {modelId}
-                          </option>
-                        ))}
-                        <option value="__custom__">Custom model ID...</option>
-                      </select>
-                    )}
-
-                    <div className="provider-test-row">
-                      <button
-                        type="button"
-                        className="btn-soft"
-                        style={{ minHeight: 36, padding: '0 13px', fontSize: 13.5 }}
-                        disabled={geminiTest?.status === 'testing'}
-                        onClick={() => void handleTestProvider('gemini')}
-                      >
-                        {geminiTest?.status === 'testing' ? (
-                          <Loader2 size={13} strokeWidth={2} className="spin-icon" />
-                        ) : null}
-                        <span>
-                          {geminiTest?.status === 'testing'
-                            ? 'Testing...'
-                            : 'Test Connection'}
-                        </span>
-                      </button>
-
-                      {geminiTest &&
-                        geminiTest.status !== 'idle' &&
-                        geminiTest.status !== 'testing' && (
-                          <span
-                            className={`test-status-pill${geminiTest.status === 'ok' ? ' is-ok' : ' is-err'}`}
-                          >
-                            {geminiTest.status === 'ok' ? (
-                              <CheckCircle2
-                                size={13}
-                                strokeWidth={2.2}
-                                style={{ flexShrink: 0 }}
-                              />
-                            ) : (
-                              <AlertCircle
-                                size={13}
-                                strokeWidth={2.2}
-                                style={{ flexShrink: 0 }}
-                              />
-                            )}
-                            <span>{geminiTest.message}</span>
-                          </span>
-                        )}
-                    </div>
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    padding: '8px 11px',
-                    borderRadius: 10,
-                    background: 'var(--secondary-wash)',
-                    color: 'var(--secondary)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    fontSize: 13,
-                    fontWeight: 700,
-                  }}
-                >
-                  <ShieldCheck size={15} strokeWidth={2} style={{ flexShrink: 0 }} />
-                  <span>
-                    Saved privately on this device only — never sent to our servers.
-                  </span>
-                </div>
-              </div>
-
-              {/* Optional 2-Phone Live Sync */}
-              <div className={`settings-card${syncMode === 'firebase' ? ' is-active' : ''}`}>
-                <button
-                  type="button"
-                  onClick={() => setShowSyncSetup((v) => !v)}
-                  aria-expanded={showSyncSetup}
-                  style={{
-                    width: '100%',
-                    background: 'none',
-                    border: 'none',
-                    padding: 0,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span
-                      className="collectible-icon"
-                      style={{ width: 32, height: 32, borderRadius: 10 }}
-                    >
-                      <Radio size={15} strokeWidth={1.9} />
-                    </span>
-                    <div>
-                      <div
-                        style={{
-                          fontWeight: 700,
-                          fontSize: 14.5,
-                          color: 'var(--ink-primary)',
-                        }}
-                      >
-                        Live 2-Phone Sync (Optional)
-                      </div>
-                      <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-                        {syncMode === 'firebase'
-                          ? 'Live sync connected'
-                          : 'Shareable links work automatically · Optional Firebase setup'}
-                      </div>
-                    </div>
-                  </div>
-                  {showSyncSetup ? (
-                    <ChevronDown
-                      size={16}
-                      strokeWidth={2}
-                      style={{ color: 'var(--ink-secondary)' }}
-                    />
-                  ) : (
-                    <ChevronRight
-                      size={16}
-                      strokeWidth={2}
-                      style={{ color: 'var(--ink-secondary)' }}
-                    />
-                  )}
-                </button>
-
-                {showSyncSetup && (
-                  <>
-                    <p
-                      style={{
-                        fontSize: 13.5,
-                        color: 'var(--ink-secondary)',
-                        marginTop: 4,
-                      }}
-                    >
-                      You can already vote and send surprise links across two phones with zero setup. Only add a free Firebase web config below if you want instant real-time syncing.
-                    </p>
-
-                    <div className="settings-grid-2">
-                      <div>
-                        <label className="field-label" htmlFor="fb-api-key">
-                          API Key
-                        </label>
-                        <input
-                          id="fb-api-key"
-                          className="cute-input"
-                          type="password"
-                          value={fbApiKey}
-                          onChange={(e) => setFbApiKey(e.target.value)}
-                          placeholder="AIzaSy..."
-                        />
-                      </div>
-                      <div>
-                        <label className="field-label" htmlFor="fb-project-id">
-                          Project ID
-                        </label>
-                        <input
-                          id="fb-project-id"
-                          className="cute-input"
-                          type="text"
-                          value={fbProjectId}
-                          onChange={(e) => setFbProjectId(e.target.value)}
-                          placeholder="your-project-id"
-                        />
-                      </div>
-                      <div>
-                        <label className="field-label" htmlFor="fb-app-id">
-                          App ID
-                        </label>
-                        <input
-                          id="fb-app-id"
-                          className="cute-input"
-                          type="text"
-                          value={fbAppId}
-                          onChange={(e) => setFbAppId(e.target.value)}
-                          placeholder="1:1234567890:web:abc123"
-                        />
-                      </div>
-                      <div>
-                        <label className="field-label" htmlFor="fb-auth-domain">
-                          Auth Domain
-                        </label>
-                        <input
-                          id="fb-auth-domain"
-                          className="cute-input"
-                          type="text"
-                          value={fbAuthDomain}
-                          onChange={(e) => setFbAuthDomain(e.target.value)}
-                          placeholder={
-                            fbProjectId.trim()
-                              ? `${fbProjectId.trim()}.firebaseapp.com`
-                              : 'your-project.firebaseapp.com'
-                          }
-                        />
-                      </div>
-                    </div>
-
-                    <div className="provider-test-row" style={{ marginTop: 4 }}>
-                      <button
-                        type="button"
-                        className="btn-primary"
-                        style={{ minHeight: 36, padding: '0 14px', fontSize: 13.5 }}
-                        onClick={handleSaveFirebase}
-                      >
-                        Save
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-soft"
-                        style={{ minHeight: 36, padding: '0 13px', fontSize: 13.5 }}
-                        disabled={fbTestState.status === 'testing'}
-                        onClick={() => void handleTestFirebase()}
-                      >
-                        {fbTestState.status === 'testing' ? (
-                          <Loader2 size={13} strokeWidth={2} className="spin-icon" />
-                        ) : null}
-                        <span>
-                          {fbTestState.status === 'testing' ? 'Testing...' : 'Test'}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-soft"
-                        style={{ minHeight: 36, padding: '0 12px', fontSize: 13.5 }}
-                        onClick={handleClearFirebase}
-                      >
-                        <Trash2 size={13} strokeWidth={1.9} />
-                        <span>Clear</span>
-                      </button>
-
-                      {fbTestState.status !== 'idle' &&
-                        fbTestState.status !== 'testing' && (
-                          <span
-                            className={`test-status-pill${fbTestState.status === 'ok' ? ' is-ok' : ' is-err'}`}
-                          >
-                            {fbTestState.status === 'ok' ? (
-                              <CheckCircle2
-                                size={13}
-                                strokeWidth={2.2}
-                                style={{ flexShrink: 0 }}
-                              />
-                            ) : (
-                              <AlertCircle
-                                size={13}
-                                strokeWidth={2.2}
-                                style={{ flexShrink: 0 }}
-                              />
-                            )}
-                            <span>{fbTestState.message}</span>
-                          </span>
-                        )}
-                    </div>
-                  </>
-                )}
+                ))}
               </div>
             </div>
-          )}
-        </div>
 
-        <div className="modal-foot">
-          <span style={{ fontSize: 13.5, color: 'var(--ink-tertiary)' }}>
-            Changes save automatically on this device.
-          </span>
-          <button
-            type="button"
-            className="btn-primary"
-            style={{ minHeight: 44 }}
-            onClick={onClose}
-          >
-            Done
-          </button>
+            <div>
+              <div
+                className="field-label"
+                style={{ display: 'flex', alignItems: 'center', gap: 6 }}
+              >
+                <Type size={14} strokeWidth={2} aria-hidden="true" />
+                <span>Font Style</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                {(
+                  [
+                    ['quicksand', 'Quicksand (Cozy)'],
+                    ['fredoka', 'Fredoka (Playful)'],
+                    ['mplus', 'M PLUS Rounded (Cafe)'],
+                  ] as [FontPairingKey, string][]
+                ).map(([k, lbl]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={settings.fontPairing === k}
+                    className={
+                      settings.fontPairing === k ? 'btn-primary' : 'btn-soft'
+                    }
+                    style={{ minHeight: 44 }}
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, fontPairing: k })
+                    }
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'var(--secondary-wash)',
+                color: 'var(--secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13.5,
+                fontWeight: 700,
+              }}
+            >
+              <ShieldCheck size={16} strokeWidth={2} style={{ flexShrink: 0 }} aria-hidden="true" />
+              <span>
+                100% private &amp; zero-setup — plans, Polaroids, and preferences stay on your device.
+              </span>
+            </div>
+          </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 };

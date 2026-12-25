@@ -4,6 +4,11 @@ interface PagesContext {
 
 type SocialPlatform = 'tiktok' | 'instagram' | 'xhs' | 'facebook' | 'maps';
 
+const USER_AGENT =
+  'Mozilla/5.0 (compatible; YouAndMeLinkPreview/1.0; +https://you-and-me.pages.dev)';
+const MAX_REDIRECT_HOPS = 3;
+const MAX_URL_LENGTH = 1024;
+
 const ALLOWED_HOST_SUFFIXES: Array<{ suffix: string; source: SocialPlatform }> = [
   { suffix: 'tiktok.com', source: 'tiktok' },
   { suffix: 'instagram.com', source: 'instagram' },
@@ -19,21 +24,117 @@ const ALLOWED_HOST_SUFFIXES: Array<{ suffix: string; source: SocialPlatform }> =
   { suffix: 'google.com', source: 'maps' },
 ];
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+const STATIC_ALLOWED_ORIGINS = new Set([
+  'https://you-and-me.pages.dev',
+  'https://you-and-me-6yk.pages.dev',
+  'https://youandme.app',
+]);
 
-function jsonResponse(body: unknown, status = 200): Response {
+function isAllowedOrigin(origin: string, requestUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== origin || parsed.username || parsed.password) {
+    return false;
+  }
+  try {
+    if (parsed.origin === new URL(requestUrl).origin) {
+      return true;
+    }
+  } catch {
+    // Ignore malformed request URL
+  }
+  if (STATIC_ALLOWED_ORIGINS.has(parsed.origin)) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'https:' &&
+    !parsed.port &&
+    /^[a-z0-9-]+(\.[a-z0-9-]+)*\.you-and-me\.pages\.dev$/i.test(parsed.hostname)
+  ) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildCorsHeaders(request: Request): {
+  headers: Record<string, string>;
+  originAllowed: boolean;
+} {
+  const origin = request.headers.get('Origin')?.trim() || '';
+  const base: Record<string, string> = {
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  };
+  if (!origin) {
+    return { headers: base, originAllowed: true };
+  }
+  if (isAllowedOrigin(origin, request.url)) {
+    return {
+      headers: {
+        ...base,
+        'Access-Control-Allow-Origin': origin,
+      },
+      originAllowed: true,
+    };
+  }
+  return { headers: { Vary: 'Origin' }, originAllowed: false };
+}
+
+function jsonResponse(
+  body: unknown,
+  corsHeaders: Record<string, string>,
+  status = 200,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      ...CORS_HEADERS,
+      ...corsHeaders,
     },
   });
+}
+
+function isSafePublicHttpsUrl(rawUrl: string): URL | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > MAX_URL_LENGTH) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+    if (
+      !host ||
+      !host.includes('.') ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host.endsWith('.arpa') ||
+      /^(\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+      host.includes(':') ||
+      host.startsWith('[') ||
+      host.endsWith(']')
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 function classifyAllowedHost(parsed: URL): SocialPlatform | null {
@@ -41,8 +142,20 @@ function classifyAllowedHost(parsed: URL): SocialPlatform | null {
   if (parsed.username || parsed.password) return null;
   if (parsed.port && parsed.port !== '443') return null;
 
-  const host = parsed.hostname.toLowerCase();
-  if (!host || host === 'localhost' || /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host.includes(':')) {
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (
+    !host ||
+    !host.includes('.') ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.arpa') ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+    host.includes(':') ||
+    host.startsWith('[') ||
+    host.endsWith(']')
+  ) {
     return null;
   }
 
@@ -70,7 +183,9 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&#(\d+);/g, (_m, dec) => {
       const code = Number(dec);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+        ? String.fromCodePoint(code)
+        : '';
     });
 }
 
@@ -101,28 +216,59 @@ function extractTitleTag(html: string): string {
   return cleanText(match?.[1]);
 }
 
-function extractCanonical(html: string, fallback: string): string {
+function resolveSafeImage(rawCandidate: string, baseUrl: URL): string {
+  if (!rawCandidate) return '';
+  try {
+    const resolved = new URL(rawCandidate, baseUrl);
+    const safe = isSafePublicHttpsUrl(resolved.toString());
+    return safe ? safe.toString() : '';
+  } catch {
+    return '';
+  }
+}
+
+function extractCanonical(html: string, fallback: string, baseUrl: URL): string {
+  const candidates: string[] = [];
   const ogUrl = extractMetaContent(html, 'og:url');
-  if (ogUrl && ogUrl.startsWith('https://')) return ogUrl;
+  if (ogUrl) candidates.push(ogUrl);
   const linkMatch = html.match(
     /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i,
   );
-  if (linkMatch?.[1] && linkMatch[1].startsWith('https://')) {
-    return linkMatch[1];
+  if (linkMatch?.[1]) candidates.push(decodeHtmlEntities(linkMatch[1].trim()));
+
+  for (const candidate of candidates) {
+    if (!candidate || candidate.length > MAX_URL_LENGTH) continue;
+    try {
+      const resolved = new URL(candidate, baseUrl);
+      if (classifyAllowedHost(resolved) && resolved.toString().length <= MAX_URL_LENGTH) {
+        return resolved.toString();
+      }
+    } catch {
+      // Ignore malformed canonical URL
+    }
   }
   return fallback;
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
+  if (!cors.originAllowed) {
+    return jsonResponse({ error: 'Origin not allowed.' }, cors.headers, 403);
+  }
+  return new Response(null, { status: 204, headers: cors.headers });
 }
 
 export async function onRequestPost(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
+  if (!cors.originAllowed) {
+    return jsonResponse({ error: 'Origin not allowed.' }, cors.headers, 403);
+  }
+
   let rawBody: unknown;
   try {
     rawBody = await context.request.json();
   } catch {
-    return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+    return jsonResponse({ error: 'Invalid JSON request body.' }, cors.headers, 400);
   }
 
   const rawUrl =
@@ -130,21 +276,22 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
       ? (rawBody as { url: string }).url.trim()
       : '';
 
-  if (!rawUrl || rawUrl.length > 1024) {
-    return jsonResponse({ error: 'Missing or invalid url.' }, 400);
+  if (!rawUrl || rawUrl.length > MAX_URL_LENGTH) {
+    return jsonResponse({ error: 'Missing or invalid url.' }, cors.headers, 400);
   }
 
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    return jsonResponse({ error: 'Malformed URL.' }, 400);
+    return jsonResponse({ error: 'Malformed URL.' }, cors.headers, 400);
   }
 
   const source = classifyAllowedHost(parsed);
   if (!source) {
     return jsonResponse(
       { error: 'URL host is not in the allowed social/maps domain list.' },
+      cors.headers,
       403,
     );
   }
@@ -165,7 +312,8 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
           `https://www.tiktok.com/oembed?url=${encodeURIComponent(parsed.toString())}`,
           {
             method: 'GET',
-            headers: { Accept: 'application/json' },
+            redirect: 'manual',
+            headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
             signal: controller.signal,
           },
         );
@@ -179,7 +327,10 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
           description = oembed.author_name
             ? cleanText(`Shared by ${oembed.author_name} on TikTok`)
             : '';
-          image = typeof oembed.thumbnail_url === 'string' ? oembed.thumbnail_url : '';
+          if (typeof oembed.thumbnail_url === 'string') {
+            const safeThumb = isSafePublicHttpsUrl(oembed.thumbnail_url);
+            image = safeThumb ? safeThumb.toString() : '';
+          }
         }
       } catch {
         // Fall through to HTML meta fetch
@@ -187,59 +338,107 @@ export async function onRequestPost(context: PagesContext): Promise<Response> {
     }
 
     if (!title) {
-      const response = await fetch(parsed.toString(), {
-        method: 'GET',
-        redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (compatible; YouAndMeLinkPreview/1.0; +https://youandme.app)',
-          Accept: 'text/html,application/xhtml+xml',
-        },
-        signal: controller.signal,
-      });
+      let currentUrl = parsed;
+      let response: Response | null = null;
 
-      const finalUrl = response.url || parsed.toString();
-      try {
-        const finalParsed = new URL(finalUrl);
-        if (classifyAllowedHost(finalParsed)) {
-          canonicalUrl = finalParsed.toString();
+      for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+        const attempt = await fetch(currentUrl.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          headers: {
+            'User-Agent': USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+          },
+          signal: controller.signal,
+        });
+
+        if (attempt.status >= 300 && attempt.status < 400) {
+          const location = attempt.headers.get('Location');
+          attempt.body?.cancel().catch(() => {});
+          if (!location) {
+            return jsonResponse(
+              { error: 'Redirect response missing Location header.' },
+              cors.headers,
+              502,
+            );
+          }
+          if (hop >= MAX_REDIRECT_HOPS) {
+            return jsonResponse(
+              { error: 'Too many redirects.' },
+              cors.headers,
+              502,
+            );
+          }
+
+          let nextUrl: URL;
+          try {
+            nextUrl = new URL(location, currentUrl);
+          } catch {
+            return jsonResponse(
+              { error: 'Redirect target is malformed.' },
+              cors.headers,
+              403,
+            );
+          }
+
+          if (!classifyAllowedHost(nextUrl)) {
+            return jsonResponse(
+              { error: 'Redirect target is not in the allowed social/maps domain list.' },
+              cors.headers,
+              403,
+            );
+          }
+
+          currentUrl = nextUrl;
+          continue;
         }
-      } catch {
-        // Keep original canonicalUrl
+
+        response = attempt;
+        break;
       }
 
-      if (response.ok) {
-        const html = (await response.text()).slice(0, 260000);
-        title =
-          extractMetaContent(html, 'og:title') ||
-          extractMetaContent(html, 'twitter:title') ||
-          extractTitleTag(html);
-        description =
-          extractMetaContent(html, 'og:description') ||
-          extractMetaContent(html, 'twitter:description') ||
-          extractMetaContent(html, 'description');
-        image =
-          extractMetaContent(html, 'og:image') ||
-          extractMetaContent(html, 'twitter:image');
-        canonicalUrl = extractCanonical(html, canonicalUrl);
+      if (response) {
+        canonicalUrl = currentUrl.toString();
+        if (response.ok) {
+          const html = (await response.text()).slice(0, 260000);
+          title =
+            extractMetaContent(html, 'og:title') ||
+            extractMetaContent(html, 'twitter:title') ||
+            extractTitleTag(html);
+          description =
+            extractMetaContent(html, 'og:description') ||
+            extractMetaContent(html, 'twitter:description') ||
+            extractMetaContent(html, 'description');
+          const rawImage =
+            extractMetaContent(html, 'og:image') ||
+            extractMetaContent(html, 'twitter:image');
+          image = resolveSafeImage(rawImage, currentUrl);
+          canonicalUrl = extractCanonical(html, canonicalUrl, currentUrl);
+        }
       }
     }
 
-    return jsonResponse({
-      title: title.slice(0, 180),
-      description: description.slice(0, 320),
-      image: image.startsWith('https://') ? image : '',
-      source,
-      canonicalUrl,
-    });
+    return jsonResponse(
+      {
+        title: title.slice(0, 180),
+        description: description.slice(0, 320),
+        image,
+        source,
+        canonicalUrl,
+      },
+      cors.headers,
+    );
   } catch {
-    return jsonResponse({
-      title: '',
-      description: '',
-      image: '',
-      source,
-      canonicalUrl: parsed.toString(),
-    });
+    return jsonResponse(
+      {
+        title: '',
+        description: '',
+        image: '',
+        source,
+        canonicalUrl: parsed.toString(),
+      },
+      cors.headers,
+    );
   } finally {
     clearTimeout(timer);
   }

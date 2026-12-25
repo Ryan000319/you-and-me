@@ -26,6 +26,31 @@ function formatUtcStamp(date: Date): string {
   );
 }
 
+function parseIntInRange(
+  raw: string | undefined,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) return fallback;
+  return n;
+}
+
+function parseInviteStartDate(dateISO?: string, time24?: string): Date {
+  const [yearStr, monthStr, dayStr] = (dateISO || '2026-12-18').split('-');
+  const [hourStr, minStr] = (time24 || '19:30').split(':');
+
+  const year = parseIntInRange(yearStr, 1970, 9999, 2026);
+  const month = parseIntInRange(monthStr, 1, 12, 12);
+  const day = parseIntInRange(dayStr, 1, 31, 18);
+  const hour = parseIntInRange(hourStr, 0, 23, 19);
+  const minute = parseIntInRange(minStr, 0, 59, 30);
+
+  return new Date(year, month - 1, day, hour, minute, 0);
+}
+
 /**
  * Generates an RFC 5545 compliant .ics calendar event string for a Date Invite.
  */
@@ -34,17 +59,7 @@ export function buildDateInviteIcs(
   inviteUrl?: string,
   durationMinutes = 120
 ): string {
-  const [yearStr, monthStr, dayStr] = (invite.dateISO || '2026-12-18').split('-');
-  const [hourStr, minStr] = (invite.time24 || '19:30').split(':');
-
-  const start = new Date(
-    Number(yearStr) || 2026,
-    (Number(monthStr) || 12) - 1,
-    Number(dayStr) || 18,
-    Number(hourStr) || 19,
-    Number(minStr) || 30,
-    0
-  );
+  const start = parseInviteStartDate(invite.dateISO, invite.time24);
   const end = new Date(start.getTime() + durationMinutes * 60 * 1000);
   const now = new Date();
 
@@ -123,17 +138,7 @@ export function buildGoogleCalendarUrl(
   inviteUrl?: string,
   durationMinutes = 120
 ): string {
-  const [yearStr, monthStr, dayStr] = (invite.dateISO || '2026-12-18').split('-');
-  const [hourStr, minStr] = (invite.time24 || '19:30').split(':');
-
-  const start = new Date(
-    Number(yearStr) || 2026,
-    (Number(monthStr) || 12) - 1,
-    Number(dayStr) || 18,
-    Number(hourStr) || 19,
-    Number(minStr) || 30,
-    0
-  );
+  const start = parseInviteStartDate(invite.dateISO, invite.time24);
   const end = new Date(start.getTime() + durationMinutes * 60 * 1000);
 
   const params = new URLSearchParams({

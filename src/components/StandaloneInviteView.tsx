@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CalendarPlus,
   Check,
+  Copy,
   MapPin,
   ArrowLeft,
   ExternalLink,
@@ -12,11 +13,34 @@ import {
 import type { DateInvitePayload } from '../types';
 import { downloadDateInviteIcs } from '../utils/ics';
 import { buildAppleMapsUrl, buildGoogleMapsUrl } from '../utils/inviteUrl';
-import { buildEsriAerialTileUrl } from './PlacePhoto';
+import { buildEsriAerialTileUrl } from '../services/photoVault';
 
 interface StandaloneInviteViewProps {
   invite: DateInvitePayload;
   onOpenFullApp: () => void;
+}
+
+function getRsvpStorageKey(inviteId: string): string {
+  return `you_and_me.v1.rsvp.${inviteId}`;
+}
+
+function loadPersistedRsvp(inviteId: string): 'accepted' | 'reschedule' | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const saved = window.localStorage.getItem(getRsvpStorageKey(inviteId));
+    return saved === 'accepted' || saved === 'reschedule' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function persistRsvp(inviteId: string, status: 'accepted' | 'reschedule'): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(getRsvpStorageKey(inviteId), status);
+  } catch {
+    // Ignore storage write errors in restricted browsing contexts
+  }
 }
 
 function formatDateHeading(dateISO: string, time24: string): { dateStr: string; timeStr: string } {
@@ -27,10 +51,13 @@ function formatDateHeading(dateISO: string, time24: string): { dateStr: string; 
   const dateStr = `${days[dt.getDay()]}, ${months[dt.getMonth()]} ${dt.getDate()}, ${dt.getFullYear()}`;
 
   const [hh, mm] = (time24 || '19:30').split(':');
-  const hNum = Number(hh) || 19;
+  const parsedH = hh !== undefined && hh.trim() !== '' ? Number(hh) : NaN;
+  const hNum = Number.isInteger(parsedH) && parsedH >= 0 && parsedH <= 23 ? parsedH : 19;
+  const parsedM = mm !== undefined && mm.trim() !== '' ? Number(mm) : NaN;
+  const mNum = Number.isInteger(parsedM) && parsedM >= 0 && parsedM <= 59 ? parsedM : 30;
   const suffix = hNum >= 12 ? 'PM' : 'AM';
   const h12 = hNum % 12 === 0 ? 12 : hNum % 12;
-  return { dateStr, timeStr: `${h12}:${mm || '30'} ${suffix}` };
+  return { dateStr, timeStr: `${h12}:${String(mNum).padStart(2, '0')} ${suffix}` };
 }
 
 export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
@@ -38,15 +65,56 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
   onOpenFullApp,
 }) => {
   const [rsvp, setRsvp] = useState<'pending' | 'accepted' | 'reschedule'>(
-    invite.rsvpStatus || 'pending'
+    () => loadPersistedRsvp(invite.id) ?? invite.rsvpStatus ?? 'pending'
   );
+  const [copiedReply, setCopiedReply] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
   const [sealed, setSealed] = useState<boolean>(Boolean(invite.isMystery));
   const [cracking, setCracking] = useState(false);
+
+  useEffect(() => {
+    setRsvp(loadPersistedRsvp(invite.id) ?? invite.rsvpStatus ?? 'pending');
+    setCopiedReply(false);
+  }, [invite.id, invite.rsvpStatus]);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    };
+  }, []);
 
   const { dateStr, timeStr } = formatDateHeading(invite.dateISO, invite.time24);
   const appleMapsUrl = buildAppleMapsUrl(invite.venueName, invite.lat, invite.lng);
   const googleMapsUrl = buildGoogleMapsUrl(invite.venueName, invite.lat, invite.lng);
   const aerialUrl = buildEsriAerialTileUrl(invite.lat, invite.lng, 16);
+
+  const handleSelectRsvp = (status: 'accepted' | 'reschedule') => {
+    setRsvp(status);
+    persistRsvp(invite.id, status);
+    setCopiedReply(false);
+  };
+
+  const handleCopyRsvpReply = () => {
+    const spotLabel = sealed ? 'our mystery date' : invite.venueName;
+    const replyText =
+      rsvp === 'accepted'
+        ? `Count me in for ${spotLabel} on ${dateStr} at ${timeStr}!`
+        : `I'd love to do ${spotLabel} — could we pick another time instead of ${dateStr} at ${timeStr}?`;
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(replyText).catch(() => {});
+    }
+    setCopiedReply(true);
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+    }
+    copiedTimerRef.current = window.setTimeout(() => {
+      setCopiedReply(false);
+      copiedTimerRef.current = null;
+    }, 2000);
+  };
 
   const handleCrackSeal = () => {
     if (!sealed || cracking) return;
@@ -229,7 +297,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                     type="button"
                     className="btn-soft"
                     style={{ height: 32 }}
-                    onClick={() => setRsvp('accepted')}
+                    onClick={() => handleSelectRsvp('accepted')}
                   >
                     Count me in
                   </button>
@@ -239,18 +307,39 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                   <button
                     type="button"
                     className="btn-primary btn-flex"
-                    onClick={() => setRsvp('accepted')}
+                    onClick={() => handleSelectRsvp('accepted')}
                   >
                     Count me in
                   </button>
                   <button
                     type="button"
                     className="btn-soft"
-                    onClick={() => setRsvp('reschedule')}
+                    onClick={() => handleSelectRsvp('reschedule')}
                   >
                     Suggest another time
                   </button>
                 </div>
+              )}
+
+              {(rsvp === 'accepted' || rsvp === 'reschedule') && (
+                <button
+                  type="button"
+                  className="btn-soft"
+                  style={{ width: '100%', justifyContent: 'center' }}
+                  onClick={handleCopyRsvpReply}
+                >
+                  {copiedReply ? (
+                    <>
+                      <Check size={15} strokeWidth={2.2} aria-hidden="true" />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={15} strokeWidth={1.9} aria-hidden="true" />
+                      <span>Copy RSVP reply for {invite.hostName || 'your host'}</span>
+                    </>
+                  )}
+                </button>
               )}
 
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>

@@ -5,6 +5,8 @@ import {
   CalendarHeart,
   Camera,
   MapPin,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { buildEsriAerialTileUrl } from '../services/photoVault';
 import type { PolaroidMemory } from '../types';
@@ -23,14 +25,20 @@ export interface SavedDatePlan {
   createdAtLabel: string;
   matchedTogether?: boolean;
   placeId?: string;
+  image?: string;
+  website?: string;
+  wikimediaCommons?: string;
 }
 
 interface HistorySidebarProps {
   plans: SavedDatePlan[];
   activePlanId?: string | null;
   memories: PolaroidMemory[];
+  isMobileOpen?: boolean;
+  onCloseMobile?: () => void;
   onNewDate: () => void;
   onSelectPlan: (plan: SavedDatePlan) => void;
+  onDeletePlan?: (planId: string) => void;
   onSelectMemory: (memory: PolaroidMemory) => void;
   onOpenNewPolaroid: () => void;
   onOpenSettings: () => void;
@@ -40,8 +48,11 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   plans,
   activePlanId,
   memories,
+  isMobileOpen = false,
+  onCloseMobile,
   onNewDate,
   onSelectPlan,
+  onDeletePlan,
   onSelectMemory,
   onOpenNewPolaroid,
   onOpenSettings,
@@ -49,7 +60,10 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   const [activeTab, setActiveTab] = useState<'plans' | 'memories'>('plans');
 
   return (
-    <aside className="pane pane-sidebar" aria-label="Plans and Memories">
+    <aside
+      className={`pane pane-sidebar${isMobileOpen ? ' is-mobile-open' : ''}`}
+      aria-label="Plans and Memories"
+    >
       {/* Clean Brand Header */}
       <div className="sidebar-brand-row">
         <div className="brand-lockup">
@@ -64,6 +78,16 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           </div>
           <span className="brand-wordmark">You &amp; Me</span>
         </div>
+        {isMobileOpen && onCloseMobile && (
+          <button
+            type="button"
+            className="icon-close-btn mobile-sidebar-close"
+            onClick={onCloseMobile}
+            aria-label="Close menu"
+          >
+            <X size={16} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {/* Dedicated Full-Width Primary CTA (Zero Brand Clipping) */}
@@ -74,6 +98,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           onClick={() => {
             setActiveTab('plans');
             onNewDate();
+            onCloseMobile?.();
           }}
         >
           <Plus size={16} strokeWidth={2.2} aria-hidden="true" />
@@ -137,11 +162,14 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                 {plans.map((plan) => {
                   const isActive = plan.id === activePlanId;
                   return (
-                    <li key={plan.id}>
+                    <li key={plan.id} className="plan-list-row">
                       <button
                         type="button"
                         className={`thread-item${isActive ? ' is-active' : ''}`}
-                        onClick={() => onSelectPlan(plan)}
+                        onClick={() => {
+                          onSelectPlan(plan);
+                          onCloseMobile?.();
+                        }}
                       >
                         <div className="thread-top">
                           <span className="thread-title">{plan.venueName}</span>
@@ -157,6 +185,20 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                           {plan.neighborhood} · {plan.walkMins} min walk
                         </span>
                       </button>
+                      {onDeletePlan && (
+                        <button
+                          type="button"
+                          className="plan-delete-btn"
+                          aria-label={`Delete saved plan ${plan.venueName}`}
+                          title="Delete plan"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeletePlan(plan.id);
+                          }}
+                        >
+                          <Trash2 size={14} strokeWidth={1.9} aria-hidden="true" />
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -171,7 +213,10 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               type="button"
               className="btn-soft is-accent"
               style={{ width: '100%', minHeight: 44 }}
-              onClick={onOpenNewPolaroid}
+              onClick={() => {
+                onCloseMobile?.();
+                onOpenNewPolaroid();
+              }}
             >
               <Camera size={16} strokeWidth={2} style={{ color: 'var(--accent)' }} aria-hidden="true" />
               <span>Add Polaroid Memory</span>
@@ -202,7 +247,10 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                       <button
                         type="button"
                         className="album-polaroid-item"
-                        onClick={() => onSelectMemory(mem)}
+                        onClick={() => {
+                          onSelectMemory(mem);
+                          onCloseMobile?.();
+                        }}
                       >
                         <img
                           src={thumb}
@@ -234,7 +282,10 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           type="button"
           className="settings-dock-btn"
           style={{ minHeight: 44 }}
-          onClick={onOpenSettings}
+          onClick={() => {
+            onCloseMobile?.();
+            onOpenSettings();
+          }}
         >
           <span className="settings-dock-left">
             <SlidersHorizontal size={16} strokeWidth={1.9} aria-hidden="true" />

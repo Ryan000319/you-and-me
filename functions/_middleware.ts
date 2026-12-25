@@ -27,7 +27,13 @@ interface InvitePreviewPayload {
   image?: unknown;
 }
 
+const MAX_INVITE_TOKEN_LENGTH = 4096;
+const MAX_IMAGE_URL_LENGTH = 512;
+
 function decodeBase64UrlInvite(token: string): InvitePreviewPayload | null {
+  if (!token || token.length > MAX_INVITE_TOKEN_LENGTH) {
+    return null;
+  }
   try {
     const normalized = token.replace(/-/g, '+').replace(/_/g, '/');
     const padLength = (4 - (normalized.length % 4)) % 4;
@@ -58,16 +64,79 @@ function sanitizeAttributeText(value: unknown, fallback = '', maxLen = 180): str
   return (stripped || fallback).slice(0, maxLen);
 }
 
-function resolveAbsoluteImageUrl(origin: string, rawImage: unknown): string {
+function isSafePublicHttpsImageUrl(rawUrl: string): string | null {
+  if (rawUrl.length > MAX_IMAGE_URL_LENGTH) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port && parsed.port !== '443') return null;
+
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  if (
+    !host ||
+    !host.includes('.') ||
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.arpa') ||
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+    host.includes(':') ||
+    host.startsWith('[') ||
+    host.endsWith(']')
+  ) {
+    return null;
+  }
+
+  const normalized = parsed.toString();
+  return normalized.length <= MAX_IMAGE_URL_LENGTH ? normalized : null;
+}
+
+export function resolveAbsoluteImageUrl(origin: string, rawImage: unknown): string {
   const fallback = `${origin}/images/brand-emblem.png`;
   if (typeof rawImage !== 'string') return fallback;
   const trimmed = rawImage.trim();
-  if (trimmed.startsWith('/')) {
-    return `${origin}${trimmed}`;
+  if (
+    !trimmed ||
+    trimmed.length > MAX_IMAGE_URL_LENGTH ||
+    /[\u0000-\u001F\u007F\s"'<>\\]/.test(trimmed)
+  ) {
+    return fallback;
   }
+
+  if (trimmed.startsWith('/images/')) {
+    if (trimmed.includes('..') || trimmed.includes('//')) {
+      return fallback;
+    }
+    try {
+      const decoded = decodeURIComponent(trimmed);
+      if (decoded.includes('..') || decoded.includes('//') || decoded.includes('\\')) {
+        return fallback;
+      }
+      const resolved = new URL(trimmed, origin);
+      if (
+        resolved.origin !== origin ||
+        !resolved.pathname.startsWith('/images/') ||
+        resolved.pathname.includes('..') ||
+        resolved.pathname.includes('//')
+      ) {
+        return fallback;
+      }
+      return resolved.toString();
+    } catch {
+      return fallback;
+    }
+  }
+
   if (trimmed.startsWith('https://')) {
-    return trimmed;
+    return isSafePublicHttpsImageUrl(trimmed) ?? fallback;
   }
+
   return fallback;
 }
 
@@ -79,7 +148,11 @@ export async function onRequest(context: MiddlewareContext): Promise<Response> {
 
   const url = new URL(request.url);
   const inviteToken = url.searchParams.get('invite');
-  if (!inviteToken || (url.pathname !== '/' && url.pathname !== '/index.html')) {
+  if (
+    !inviteToken ||
+    inviteToken.length > MAX_INVITE_TOKEN_LENGTH ||
+    (url.pathname !== '/' && url.pathname !== '/index.html')
+  ) {
     return context.next();
   }
 

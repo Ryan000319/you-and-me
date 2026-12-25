@@ -1140,6 +1140,9 @@ export function dealLocalDraftHand(
         walkMinsPartner: walkB,
         clue: tpl.defaultClue,
         dressVibe: tpl.dressVibe,
+        image: bestPlace.image || undefined,
+        website: bestPlace.website || undefined,
+        wikimediaCommons: bestPlace.wikimediaCommons || undefined,
       };
     }
 

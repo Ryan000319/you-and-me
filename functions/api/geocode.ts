@@ -25,21 +25,86 @@ interface PhotonFeature {
   };
 }
 
-const USER_AGENT = 'YouAndMeApp/1.0 (+https://you-and-me-6yk.pages.dev)';
+const USER_AGENT = 'YouAndMeApp/1.0 (+https://you-and-me.pages.dev)';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+const STATIC_ALLOWED_ORIGINS = new Set([
+  'https://you-and-me.pages.dev',
+  'https://you-and-me-6yk.pages.dev',
+  'https://youandme.app',
+]);
 
-function jsonResponse(body: unknown, status = 200): Response {
+function isAllowedOrigin(origin: string, requestUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== origin || parsed.username || parsed.password) {
+    return false;
+  }
+  try {
+    if (parsed.origin === new URL(requestUrl).origin) {
+      return true;
+    }
+  } catch {
+    // Ignore malformed request URL
+  }
+  if (STATIC_ALLOWED_ORIGINS.has(parsed.origin)) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'https:' &&
+    !parsed.port &&
+    /^[a-z0-9-]+(\.[a-z0-9-]+)*\.you-and-me\.pages\.dev$/i.test(parsed.hostname)
+  ) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildCorsHeaders(request: Request): {
+  headers: Record<string, string>;
+  originAllowed: boolean;
+} {
+  const origin = request.headers.get('Origin')?.trim() || '';
+  const base: Record<string, string> = {
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  };
+  if (!origin) {
+    return { headers: base, originAllowed: true };
+  }
+  if (isAllowedOrigin(origin, request.url)) {
+    return {
+      headers: {
+        ...base,
+        'Access-Control-Allow-Origin': origin,
+      },
+      originAllowed: true,
+    };
+  }
+  return { headers: { Vary: 'Origin' }, originAllowed: false };
+}
+
+function jsonResponse(
+  body: unknown,
+  corsHeaders: Record<string, string>,
+  status = 200,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'public, max-age=300',
-      ...CORS_HEADERS,
+      'Cache-Control': status === 200 ? 'public, max-age=300' : 'no-store',
+      ...corsHeaders,
     },
   });
 }
@@ -285,11 +350,16 @@ async function reverseNominatim(
   }
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
+  if (!cors.originAllowed) {
+    return jsonResponse({ error: 'Origin not allowed.' }, cors.headers, 403);
+  }
+  return new Response(null, { status: 204, headers: cors.headers });
 }
 
 export async function onRequestGet(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
   const url = new URL(context.request.url);
   const mode = (url.searchParams.get('mode') || '').trim().toLowerCase();
 
@@ -302,23 +372,27 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
       Math.abs(lat) > 90 ||
       Math.abs(lng) > 180
     ) {
-      return jsonResponse({ error: 'Valid lat and lng query parameters are required.' }, 400);
+      return jsonResponse(
+        { error: 'Valid lat and lng query parameters are required.' },
+        cors.headers,
+        400,
+      );
     }
 
     const photon = await reversePhoton(lat, lng);
     if (photon) {
-      return jsonResponse({ result: photon, source: 'photon' });
+      return jsonResponse({ result: photon, source: 'photon' }, cors.headers);
     }
     const nominatim = await reverseNominatim(lat, lng);
     if (nominatim) {
-      return jsonResponse({ result: nominatim, source: 'nominatim' });
+      return jsonResponse({ result: nominatim, source: 'nominatim' }, cors.headers);
     }
-    return jsonResponse({ result: null, source: 'empty' });
+    return jsonResponse({ result: null, source: 'empty' }, cors.headers);
   }
 
   const query = stripEmojis(url.searchParams.get('q') || '').slice(0, 100);
   if (!query) {
-    return jsonResponse({ results: [], source: 'empty' });
+    return jsonResponse({ results: [], source: 'empty' }, cors.headers);
   }
 
   const rawLimit = Number(url.searchParams.get('limit') || '5');
@@ -340,13 +414,16 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
     hasBias ? lonNum : null,
   );
   if (photonResults.length > 0) {
-    return jsonResponse({ results: photonResults, source: 'photon' });
+    return jsonResponse({ results: photonResults, source: 'photon' }, cors.headers);
   }
 
   const nominatimResults = await forwardNominatim(query, limit);
   if (nominatimResults.length > 0) {
-    return jsonResponse({ results: nominatimResults, source: 'nominatim' });
+    return jsonResponse(
+      { results: nominatimResults, source: 'nominatim' },
+      cors.headers,
+    );
   }
 
-  return jsonResponse({ results: [], source: 'empty' });
+  return jsonResponse({ results: [], source: 'empty' }, cors.headers);
 }

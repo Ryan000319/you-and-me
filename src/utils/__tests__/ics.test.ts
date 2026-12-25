@@ -78,4 +78,41 @@ describe('ics utilities', () => {
       'https://you-and-me.pages.dev/?invite=abc123',
     );
   });
+
+  it('handles midnight (00:00), post-midnight (00:15), and on-the-hour (19:00) times without falling back to 19:30', () => {
+    const cases: Array<{
+      time24: string;
+      expectedStart: string;
+      expectedEnd: string;
+    }> = [
+      {
+        time24: '00:00',
+        expectedStart: '20261218T000000',
+        expectedEnd: '20261218T020000',
+      },
+      {
+        time24: '00:15',
+        expectedStart: '20261218T001500',
+        expectedEnd: '20261218T021500',
+      },
+      {
+        time24: '19:00',
+        expectedStart: '20261218T190000',
+        expectedEnd: '20261218T210000',
+      },
+    ];
+
+    for (const { time24, expectedStart, expectedEnd } of cases) {
+      const invite = { ...SAMPLE_INVITE, time24 };
+
+      const ics = buildDateInviteIcs(invite, undefined, 120);
+      expect(ics).toContain(`DTSTART:${expectedStart}\r\n`);
+      expect(ics).toContain(`DTEND:${expectedEnd}\r\n`);
+
+      const gcalUrl = new URL(buildGoogleCalendarUrl(invite, undefined, 120));
+      expect(gcalUrl.searchParams.get('dates')).toBe(
+        `${expectedStart}/${expectedEnd}`,
+      );
+    }
+  });
 });

@@ -1,11 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import { MapPin } from 'lucide-react';
+import { buildEsriAerialTileUrl } from '../services/photoVault';
 import type { Place } from '../types';
 
+export { buildEsriAerialTileUrl };
+
+export type PlacePhotoTarget = Pick<
+  Place,
+  'id' | 'name' | 'city' | 'lat' | 'lng'
+> & {
+  image?: string;
+  website?: string;
+  wikimediaCommons?: string;
+};
+
 interface PlacePhotoProps {
-  place: Place;
-  size: 'thumb' | 'card' | 'compact';
+  place: PlacePhotoTarget;
+  size: 'thumb' | 'card' | 'compact' | 'spotlight';
   className?: string;
+  showAerialBadge?: boolean;
 }
 
 interface PhotoResolution {
@@ -16,32 +29,18 @@ interface PhotoResolution {
 const PHOTO_CACHE = new Map<string, PhotoResolution>();
 
 function isRemoteHttpUrl(url?: string): boolean {
-  return Boolean(url && /^https?:\/\//i.test(url.trim()));
+  if (!url) return false;
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) && !trimmed.includes('arcgisonline.com');
 }
 
-/**
- * Converts `(lat, lng)` at zoom 17 to an Esri World Imagery aerial tile URL.
- */
-export function buildEsriAerialTileUrl(lat: number, lng: number, zoom = 17): string {
-  const safeLat = Number.isFinite(lat) ? Math.max(-85, Math.min(85, lat)) : 3.148;
-  const safeLng = Number.isFinite(lng) ? Math.max(-180, Math.min(180, lng)) : 101.7133;
-  const n = 2 ** zoom;
-  const x = Math.max(0, Math.min(n - 1, Math.floor(((safeLng + 180) / 360) * n)));
-  const latRad = (safeLat * Math.PI) / 180;
-  const y = Math.max(
-    0,
-    Math.min(
-      n - 1,
-      Math.floor(
-        ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n,
-      ),
-    ),
-  );
-  return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${y}/${x}`;
-}
-
-export const PlacePhoto: React.FC<PlacePhotoProps> = ({ place, size, className = '' }) => {
-  const initialDirect = isRemoteHttpUrl(place.image) ? place.image.trim() : null;
+export const PlacePhoto: React.FC<PlacePhotoProps> = ({
+  place,
+  size,
+  className = '',
+  showAerialBadge = size === 'card',
+}) => {
+  const initialDirect = isRemoteHttpUrl(place.image) ? place.image!.trim() : null;
   const [resolved, setResolved] = useState<PhotoResolution>(() => {
     if (initialDirect) {
       return { photoUrl: initialDirect, source: 'osm' };
@@ -55,7 +54,7 @@ export const PlacePhoto: React.FC<PlacePhotoProps> = ({ place, size, className =
   useEffect(() => {
     setImgFailed(false);
     if (isRemoteHttpUrl(place.image)) {
-      setResolved({ photoUrl: place.image.trim(), source: 'osm' });
+      setResolved({ photoUrl: place.image!.trim(), source: 'osm' });
       return;
     }
 
@@ -104,7 +103,7 @@ export const PlacePhoto: React.FC<PlacePhotoProps> = ({ place, size, className =
     };
   }, [place.id, place.name, place.city, place.image, place.wikimediaCommons, place.website]);
 
-  const aerialUrl = buildEsriAerialTileUrl(place.lat, place.lng, 17);
+  const aerialUrl = buildEsriAerialTileUrl(place.lat, place.lng, 16);
   const showRealPhoto = Boolean(resolved.photoUrl && !imgFailed);
   const activeSrc = showRealPhoto ? resolved.photoUrl! : aerialUrl;
 
@@ -121,7 +120,7 @@ export const PlacePhoto: React.FC<PlacePhotoProps> = ({ place, size, className =
       style={{
         position: 'relative',
         overflow: 'hidden',
-        background: 'var(--bg-soft)',
+        background: 'var(--surface-muted)',
         flexShrink: 0,
         ...dims,
       }}
@@ -165,7 +164,7 @@ export const PlacePhoto: React.FC<PlacePhotoProps> = ({ place, size, className =
           >
             <MapPin size={size === 'thumb' ? 10 : 13} strokeWidth={2.3} />
           </span>
-          {size === 'card' && (
+          {showAerialBadge && (
             <span
               style={{
                 position: 'absolute',

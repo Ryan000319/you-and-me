@@ -261,38 +261,19 @@ export function saveOpenRouterVerifier(verifier: string): void {
     try {
       session.setItem(STORAGE_KEYS.openRouterVerifier, verifier);
     } catch {
-      // Fall through to localStorage
-    }
-  }
-  const local = getStorage('local');
-  if (local) {
-    try {
-      local.setItem(STORAGE_KEYS.openRouterVerifier, verifier);
-    } catch {
-      // Ignore storage errors
+      // Ignore sessionStorage errors rather than persisting PKCE verifiers to localStorage
     }
   }
 }
 
 export function loadOpenRouterVerifier(): string | null {
   const session = getStorage('session');
-  if (session) {
-    try {
-      const value = session.getItem(STORAGE_KEYS.openRouterVerifier);
-      if (value) return value;
-    } catch {
-      // Fall through to localStorage
-    }
+  if (!session) return null;
+  try {
+    return session.getItem(STORAGE_KEYS.openRouterVerifier);
+  } catch {
+    return null;
   }
-  const local = getStorage('local');
-  if (local) {
-    try {
-      return local.getItem(STORAGE_KEYS.openRouterVerifier);
-    } catch {
-      return null;
-    }
-  }
-  return null;
 }
 
 export function clearOpenRouterVerifier(): void {
@@ -302,6 +283,7 @@ export function clearOpenRouterVerifier(): void {
   } catch {
     // Ignore
   }
+  // Remove any legacy verifier that may have been saved in localStorage
   const local = getStorage('local');
   try {
     local?.removeItem(STORAGE_KEYS.openRouterVerifier);

@@ -4,40 +4,114 @@ interface PagesContext {
 
 type PhotoSource = 'osm' | 'wikimedia' | 'website' | 'aerial';
 
-const USER_AGENT = 'YouAndMeApp/1.0 (+https://you-and-me-6yk.pages.dev)';
+const USER_AGENT = 'YouAndMeApp/1.0 (+https://you-and-me.pages.dev)';
+const MAX_REDIRECT_HOPS = 3;
+const MAX_URL_LENGTH = 2048;
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+const STATIC_ALLOWED_ORIGINS = new Set([
+  'https://you-and-me.pages.dev',
+  'https://you-and-me-6yk.pages.dev',
+  'https://youandme.app',
+]);
 
-function jsonResponse(body: unknown, status = 200): Response {
+function isAllowedOrigin(origin: string, requestUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.origin !== origin || parsed.username || parsed.password) {
+    return false;
+  }
+  try {
+    if (parsed.origin === new URL(requestUrl).origin) {
+      return true;
+    }
+  } catch {
+    // Ignore malformed request URL
+  }
+  if (STATIC_ALLOWED_ORIGINS.has(parsed.origin)) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'https:' &&
+    !parsed.port &&
+    /^[a-z0-9-]+(\.[a-z0-9-]+)*\.you-and-me\.pages\.dev$/i.test(parsed.hostname)
+  ) {
+    return true;
+  }
+  if (
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function buildCorsHeaders(request: Request): {
+  headers: Record<string, string>;
+  originAllowed: boolean;
+} {
+  const origin = request.headers.get('Origin')?.trim() || '';
+  const base: Record<string, string> = {
+    Vary: 'Origin',
+    'Access-Control-Allow-Methods': 'GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+  };
+  if (!origin) {
+    return { headers: base, originAllowed: true };
+  }
+  if (isAllowedOrigin(origin, request.url)) {
+    return {
+      headers: {
+        ...base,
+        'Access-Control-Allow-Origin': origin,
+      },
+      originAllowed: true,
+    };
+  }
+  return { headers: { Vary: 'Origin' }, originAllowed: false };
+}
+
+function jsonResponse(
+  body: unknown,
+  corsHeaders: Record<string, string>,
+  status = 200,
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'public, max-age=86400',
-      ...CORS_HEADERS,
+      'Cache-Control': status === 200 ? 'public, max-age=86400' : 'no-store',
+      ...corsHeaders,
     },
   });
 }
 
 function isSafePublicHttpsUrl(rawUrl: string): URL | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > MAX_URL_LENGTH) return null;
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(trimmed);
     if (parsed.protocol !== 'https:') return null;
-    const host = parsed.hostname.toLowerCase();
+    if (parsed.username || parsed.password) return null;
+    if (parsed.port && parsed.port !== '443') return null;
+
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
     if (
+      !host ||
+      !host.includes('.') ||
       host === 'localhost' ||
+      host.endsWith('.localhost') ||
       host.endsWith('.local') ||
-      host === '0.0.0.0' ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      host.includes(':')
+      host.endsWith('.internal') ||
+      host.endsWith('.arpa') ||
+      /^(\d{1,3}\.){3}\d{1,3}$/.test(host) ||
+      host.includes(':') ||
+      host.startsWith('[') ||
+      host.endsWith(']')
     ) {
       return null;
     }
@@ -108,8 +182,9 @@ function extractMetaImage(html: string, baseUrl: URL): string | null {
     if (!rawCandidate) continue;
     try {
       const resolved = new URL(rawCandidate, baseUrl);
-      if (resolved.protocol === 'https:' && isSafePublicHttpsUrl(resolved.toString())) {
-        return resolved.toString();
+      const safe = isSafePublicHttpsUrl(resolved.toString());
+      if (safe) {
+        return safe.toString();
       }
     } catch {
       // Ignore malformed meta URL
@@ -121,19 +196,49 @@ function extractMetaImage(html: string, baseUrl: URL): string | null {
 async function resolveWebsiteOgImage(websiteRaw: string): Promise<string | null> {
   const parsed = isSafePublicHttpsUrl(websiteRaw);
   if (!parsed) return null;
+
   try {
-    const res = await fetchWithTimeout(parsed.toString(), 2500, {
-      method: 'GET',
-      redirect: 'follow',
-      headers: {
-        Accept: 'text/html,application/xhtml+xml',
-        'User-Agent': USER_AGENT,
-      },
-    });
-    if (!res.ok) return null;
+    let currentUrl = parsed;
+    let res: Response | null = null;
+
+    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+      const attempt = await fetchWithTimeout(currentUrl.toString(), 2500, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          Accept: 'text/html,application/xhtml+xml',
+          'User-Agent': USER_AGENT,
+        },
+      });
+
+      if (attempt.status >= 300 && attempt.status < 400) {
+        const location = attempt.headers.get('Location');
+        attempt.body?.cancel().catch(() => {});
+        if (!location || hop >= MAX_REDIRECT_HOPS) {
+          return null;
+        }
+        let nextCandidate: string;
+        try {
+          nextCandidate = new URL(location, currentUrl).toString();
+        } catch {
+          return null;
+        }
+        const safeNext = isSafePublicHttpsUrl(nextCandidate);
+        if (!safeNext) {
+          return null;
+        }
+        currentUrl = safeNext;
+        continue;
+      }
+
+      res = attempt;
+      break;
+    }
+
+    if (!res || !res.ok) return null;
     const ctype = res.headers.get('Content-Type') || '';
     if (!ctype.includes('text/html')) return null;
-    const finalUrl = isSafePublicHttpsUrl(res.url || parsed.toString());
+    const finalUrl = isSafePublicHttpsUrl(res.url || currentUrl.toString());
     if (!finalUrl) return null;
     const html = (await res.text()).slice(0, 65000);
     return extractMetaImage(html, finalUrl);
@@ -262,11 +367,16 @@ async function searchWikipediaOrCommonsPhoto(
   return null;
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
+  if (!cors.originAllowed) {
+    return jsonResponse({ error: 'Origin not allowed.' }, cors.headers, 403);
+  }
+  return new Response(null, { status: 204, headers: cors.headers });
 }
 
 export async function onRequestGet(context: PagesContext): Promise<Response> {
+  const cors = buildCorsHeaders(context.request);
   const url = new URL(context.request.url);
   const name = (url.searchParams.get('name') || '').trim().slice(0, 120);
   const city = (url.searchParams.get('city') || '').trim().slice(0, 80);
@@ -275,49 +385,64 @@ export async function onRequestGet(context: PagesContext): Promise<Response> {
   const website = (url.searchParams.get('website') || '').trim();
 
   if (directImage && isSafePublicHttpsUrl(directImage)) {
-    return jsonResponse({
-      photoUrl: directImage,
-      source: 'osm' satisfies PhotoSource,
-      attribution: 'OpenStreetMap',
-    });
+    return jsonResponse(
+      {
+        photoUrl: directImage,
+        source: 'osm' satisfies PhotoSource,
+        attribution: 'OpenStreetMap',
+      },
+      cors.headers,
+    );
   }
 
   if (wikimedia) {
     const commonsUrl = await resolveWikimediaFile(wikimedia);
     if (commonsUrl) {
-      return jsonResponse({
-        photoUrl: commonsUrl,
-        source: 'wikimedia' satisfies PhotoSource,
-        attribution: 'Wikimedia Commons',
-      });
+      return jsonResponse(
+        {
+          photoUrl: commonsUrl,
+          source: 'wikimedia' satisfies PhotoSource,
+          attribution: 'Wikimedia Commons',
+        },
+        cors.headers,
+      );
     }
   }
 
   if (website) {
     const ogUrl = await resolveWebsiteOgImage(website);
     if (ogUrl) {
-      return jsonResponse({
-        photoUrl: ogUrl,
-        source: 'website' satisfies PhotoSource,
-        attribution: 'Venue Website',
-      });
+      return jsonResponse(
+        {
+          photoUrl: ogUrl,
+          source: 'website' satisfies PhotoSource,
+          attribution: 'Venue Website',
+        },
+        cors.headers,
+      );
     }
   }
 
   if (name) {
     const searchHit = await searchWikipediaOrCommonsPhoto(name, city);
     if (searchHit) {
-      return jsonResponse({
-        photoUrl: searchHit.url,
-        source: 'wikimedia' satisfies PhotoSource,
-        attribution: searchHit.attribution,
-      });
+      return jsonResponse(
+        {
+          photoUrl: searchHit.url,
+          source: 'wikimedia' satisfies PhotoSource,
+          attribution: searchHit.attribution,
+        },
+        cors.headers,
+      );
     }
   }
 
-  return jsonResponse({
-    photoUrl: null,
-    source: 'aerial' satisfies PhotoSource,
-    attribution: 'Esri World Imagery',
-  });
+  return jsonResponse(
+    {
+      photoUrl: null,
+      source: 'aerial' satisfies PhotoSource,
+      attribution: 'Esri World Imagery',
+    },
+    cors.headers,
+  );
 }

@@ -30,6 +30,7 @@ import type {
   PlayerDraftTurn,
 } from '../types';
 import { DirectionsMenu } from './DirectionsMenu';
+import { PlacePhoto } from './PlacePhoto';
 import { ScratchCoasterCard } from './ScratchCoasterCard';
 import type { SavedDatePlan } from './HistorySidebar';
 
@@ -89,6 +90,7 @@ interface GameTablePaneProps {
   deckSeed: number;
   areaLabel: string;
   midpoint: { lat: number; lng: number };
+  focusedPlaceId?: string;
   chosenPlan: SavedDatePlan | null;
   incomingPartnerTurn: PlayerDraftTurn | null;
   compactIos?: boolean;
@@ -111,6 +113,7 @@ export const GameTablePane: React.FC<GameTablePaneProps> = ({
   deckSeed,
   areaLabel,
   midpoint,
+  focusedPlaceId,
   chosenPlan,
   incomingPartnerTurn,
   compactIos = false,
@@ -152,6 +155,15 @@ export const GameTablePane: React.FC<GameTablePaneProps> = ({
   useEffect(() => {
     setCardIdx(0);
   }, [vibeFilter, deckSeed]);
+
+  // Sync card index when user clicks a map pin during solo browsing
+  useEffect(() => {
+    if (!focusedPlaceId || chosenPlan || votePhase !== 'off') return;
+    const matchedIdx = cards.findIndex((c) => c.id === focusedPlaceId);
+    if (matchedIdx >= 0 && matchedIdx !== cardIdx % Math.max(cards.length, 1)) {
+      setCardIdx(matchedIdx);
+    }
+  }, [focusedPlaceId, cards, chosenPlan, votePhase]);
 
   const safeIdx = cards.length > 0 ? cardIdx % cards.length : 0;
   const activeCard = cards[safeIdx];
@@ -318,6 +330,16 @@ export const GameTablePane: React.FC<GameTablePaneProps> = ({
       lng: midpoint.lng,
       seed: deckSeed,
       cardIds: cards.map((c) => c.id),
+      cardSnapshots: cards.slice(0, 5).map((c) => ({
+        id: c.id,
+        venueName: c.venueName,
+        neighborhood: c.neighborhood,
+        lat: c.lat,
+        lng: c.lng,
+        category: c.category,
+        walkMins: c.walkMinsYou,
+        subtitle: c.subtitle,
+      })),
       turn1: turn1Payload,
     });
     if (navigator.clipboard?.writeText) {
@@ -358,11 +380,18 @@ export const GameTablePane: React.FC<GameTablePaneProps> = ({
               {/* Spacious Celebration Card */}
               <article className="date-hero-card">
                 <div className="date-hero-media">
-                  <img
-                    src={buildEsriAerialTileUrl(chosenPlan.lat, chosenPlan.lng, 16)}
-                    alt=""
-                    width={420}
-                    height={150}
+                  <PlacePhoto
+                    place={{
+                      id: chosenPlan.placeId || chosenPlan.id,
+                      name: chosenPlan.venueName,
+                      city: chosenPlan.city,
+                      lat: chosenPlan.lat,
+                      lng: chosenPlan.lng,
+                      image: chosenPlan.image,
+                      website: chosenPlan.website,
+                      wikimediaCommons: chosenPlan.wikimediaCommons,
+                    }}
+                    size="spotlight"
                     className="date-hero-img"
                   />
                   <span className="date-hero-pill">
@@ -615,14 +644,18 @@ export const GameTablePane: React.FC<GameTablePaneProps> = ({
           {activeCard && (
             <article className="spotlight-card">
               <div className="spotlight-media">
-                <img
-                  src={
-                    activeCard.aerialImage ||
-                    buildEsriAerialTileUrl(activeCard.lat, activeCard.lng, 16)
-                  }
-                  alt={activeCard.venueName}
-                  width={420}
-                  height={186}
+                <PlacePhoto
+                  place={{
+                    id: activeCard.placeId || activeCard.id,
+                    name: activeCard.venueName,
+                    city: activeCard.city,
+                    lat: activeCard.lat,
+                    lng: activeCard.lng,
+                    image: activeCard.image,
+                    website: activeCard.website,
+                    wikimediaCommons: activeCard.wikimediaCommons,
+                  }}
+                  size="spotlight"
                   className="spotlight-img"
                 />
                 <span className="spotlight-cat-badge">
