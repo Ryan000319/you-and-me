@@ -3232,3 +3232,169 @@ export async function dealCustomGameDeck(opts: {
     return { cards: fallbackCards, source: 'local' };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Custom AI Date Twist Generator (Gemini BYO Free Key)
+// ---------------------------------------------------------------------------
+
+export interface AiDateTwistInput {
+  venueName: string;
+  neighborhood: string;
+  category: string;
+  cuisine?: string;
+  mood?: string;
+}
+
+function sanitizeAiDateTwist(rawText: string): string {
+  let cleaned = rawText
+    .replace(/```[a-z]*\s*/gi, '')
+    .replace(/```/g, '')
+    .replace(/^\s*(?:>+|#+|[-*•])\s+/gm, '')
+    .replace(/\*\*|__|~~|`/g, '')
+    .replace(/\*([^*\n]+)\*/g, '$1')
+    .replace(/(^|\s)_([^_\n]+)_(?=\s|[.,!?]|$)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  cleaned = stripEmojis(cleaned)
+    .replace(/[\uFE0F\u200D]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  let prev = '';
+  while (cleaned !== prev) {
+    prev = cleaned;
+    cleaned = cleaned.replace(/^>+\s*/, '').trim();
+    if (
+      (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+      (cleaned.startsWith('“') && cleaned.endsWith('”')) ||
+      (cleaned.startsWith("'") && cleaned.endsWith("'")) ||
+      (cleaned.startsWith('‘') && cleaned.endsWith('’'))
+    ) {
+      cleaned = cleaned.slice(1, -1).trim();
+    }
+  }
+  cleaned = cleaned.replace(/^["“”]+|["“”]+$/g, '').trim();
+
+  if (cleaned.length > 200) {
+    cleaned = cleaned.slice(0, 200).trim();
+  }
+  return cleaned;
+}
+
+/**
+ * Generates a single warm, playful 1-2 sentence couple date twist tailored to the
+ * chosen venue using the user's Gemini API key (supports both AQ. and AIza keys).
+ */
+export async function generateAiDateTwist(
+  input: AiDateTwistInput,
+  settings: AppSettings,
+): Promise<{ ok: boolean; twist?: string; error?: string }> {
+  const apiKey = settings.providerKeys?.gemini?.trim() || '';
+  if (!apiKey) {
+    return {
+      ok: false,
+      error: 'Add a free Gemini API key in Settings to generate custom AI twists.',
+    };
+  }
+
+  const requestedModel =
+    settings.providerModels?.gemini?.trim() ||
+    PROVIDER_META.gemini.defaultModel ||
+    'gemini-3.5-flash-lite';
+
+  const buildEndpoint = (targetModel: string) =>
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-goog-api-key': apiKey,
+  };
+
+  const systemInstruction =
+    'You write warm, playful, realistic couple date twists. Return only 1 to 2 short sentences (max 180 characters total). Plain text only: no emojis, no markdown, no quotes, no bullet points, and no preamble.';
+
+  const venueName = stripEmojis(input.venueName || '').trim() || 'this spot';
+  const neighborhood = stripEmojis(input.neighborhood || '').trim() || 'the neighborhood';
+  const category = stripEmojis(input.category || '').trim() || 'dining spot';
+  const cuisine = input.cuisine ? stripEmojis(input.cuisine).trim() : '';
+  const mood = input.mood ? stripEmojis(input.mood).trim() : '';
+
+  const userPrompt = [
+    `Venue: ${venueName}`,
+    `Neighborhood: ${neighborhood}`,
+    `Category: ${category}`,
+    cuisine ? `Cuisine: ${cuisine}` : '',
+    mood ? `Mood: ${mood}` : '',
+    'Write one warm, playful, realistic couple date idea or small shared ritual tailored to this spot (1-2 sentences, max 180 characters, no emojis, no markdown).',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const body = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: systemInstruction }],
+    },
+    contents: [
+      {
+        role: 'user',
+        parts: [{ text: userPrompt }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.8,
+      maxOutputTokens: 120,
+    },
+  });
+
+  const sendRequest = (targetModel: string) =>
+    fetchWithTimeout(buildEndpoint(targetModel), 15000, {
+      method: 'POST',
+      headers,
+      body,
+    });
+
+  try {
+    let response = await sendRequest(requestedModel);
+    if (response.status === 404 && requestedModel !== 'gemini-3.5-flash-lite') {
+      response = await sendRequest('gemini-3.5-flash-lite');
+    }
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      return {
+        ok: false,
+        error: formatProviderHttpError('Gemini', response.status, errText),
+      };
+    }
+
+    const data = (await response.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+
+    const rawText = (data.candidates?.[0]?.content?.parts ?? [])
+      .map((part) => part.text ?? '')
+      .join(' ')
+      .trim();
+
+    const twist = sanitizeAiDateTwist(rawText);
+    if (!twist) {
+      return {
+        ok: false,
+        error: 'Gemini returned an empty date twist. Try again.',
+      };
+    }
+
+    return { ok: true, twist };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const error = isAbort
+      ? 'Gemini timed out while generating a twist. Please try again.'
+      : err instanceof Error && err.message
+        ? err.message.slice(0, 180)
+        : 'Could not reach Gemini right now. Please try again.';
+    return { ok: false, error };
+  }
+}

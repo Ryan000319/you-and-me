@@ -130,7 +130,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
       <div className="brand-lockup">
         <div className="brand-medallion">
           <img
-            src="/images/brand-emblem.png"
+            src={`${import.meta.env.BASE_URL}images/icon-192.png`}
             alt="You and Me emblem"
             width={36}
             height={36}
@@ -190,7 +190,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
 
                 <div className={`wax-seal-badge${rsvp === 'accepted' ? ' is-accepted' : ''}`}>
                   <img
-                    src="/images/date-seal.png"
+                    src={`${import.meta.env.BASE_URL}images/date-seal.png`}
                     alt="You and Me wax seal"
                     width={58}
                     height={58}
@@ -226,7 +226,7 @@ export const StandaloneInviteView: React.FC<StandaloneInviteViewProps> = ({
                   >
                     <span className={`wax-crack-medallion${cracking ? ' is-cracking' : ''}`}>
                       <img
-                        src="/images/date-seal.png"
+                        src={`${import.meta.env.BASE_URL}images/date-seal.png`}
                         alt="Tap to crack wax seal"
                         width={54}
                         height={54}

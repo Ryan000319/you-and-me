@@ -1,6 +1,7 @@
 import type {
   BingoSquareDef,
   BingoSquareId,
+  DateStop2,
   DealtDraftCard,
   DraftCardTemplate,
   GameDeckKey,
@@ -1143,6 +1144,9 @@ export function dealLocalDraftHand(
         image: bestPlace.image || undefined,
         website: bestPlace.website || undefined,
         wikimediaCommons: bestPlace.wikimediaCommons || undefined,
+        cuisine: bestPlace.cuisine || undefined,
+        openingHours: bestPlace.openingHours || undefined,
+        phone: bestPlace.phone || undefined,
       };
     }
 
@@ -1271,3 +1275,115 @@ export function resolveAsymmetricMatch(
     summary: `Both top picks hit a Golden Veto, so wildcard ${winnerCard.venueName} wins with ${activeTwist.label}.`,
   };
 }
+
+function approxWalkMinutesBetween(
+  latA: number,
+  lngA: number,
+  latB: number,
+  lngB: number,
+): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(latB - latA);
+  const dLng = toRad(lngB - lngA);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(latA)) * Math.cos(toRad(latB)) * Math.sin(dLng / 2) ** 2;
+  const km = 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+  return Math.max(2, Math.min(35, Math.round((km / 4.8) * 60)));
+}
+
+function stop2CategoryLabel(cat: PlaceCategory): string {
+  if (cat === 'dessert') return 'Sweet Stop';
+  if (cat === 'matcha' || cat === 'brunch') return 'Nightcap Cafe';
+  if (cat === 'rooftop') return 'Evening View';
+  return 'Stroll Stop';
+}
+
+/**
+ * Recommends up to `limit` walkable nearby Stop 2 spots (preferring dessert, cafe, and evening views)
+ * to pair after Stop 1 for a cozy 2-stop date itinerary.
+ */
+export function pickSuggestedStop2(
+  stop1: { venueName: string; lat: number; lng: number; neighborhood?: string },
+  cards: DealtDraftCard[],
+  places: Place[],
+  limit = 3,
+): DateStop2[] {
+  const stop1Lower = stop1.venueName.trim().toLowerCase();
+  const seen = new Set<string>([stop1Lower]);
+
+  interface Candidate {
+    id: string;
+    venueName: string;
+    neighborhood: string;
+    address: string;
+    lat: number;
+    lng: number;
+    category: PlaceCategory;
+    walkMins: number;
+    score: number;
+  }
+
+  const candidates: Candidate[] = [];
+  const preferredCats = new Set<PlaceCategory>(['dessert', 'matcha', 'rooftop', 'brunch']);
+
+  const pushCandidate = (item: {
+    id: string;
+    venueName: string;
+    neighborhood: string;
+    address: string;
+    lat: number;
+    lng: number;
+    category: PlaceCategory;
+  }) => {
+    const key = item.venueName.trim().toLowerCase();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+
+    const walkMins = approxWalkMinutesBetween(stop1.lat, stop1.lng, item.lat, item.lng);
+    if (walkMins > 25) return;
+
+    let score = preferredCats.has(item.category) ? 40 : 10;
+    if (item.category === 'dessert' || item.category === 'matcha') score += 15;
+    score -= walkMins;
+    candidates.push({ ...item, walkMins, score });
+  };
+
+  for (const p of places) {
+    pushCandidate({
+      id: p.id,
+      venueName: p.name,
+      neighborhood: p.neighborhood || stop1.neighborhood || 'Nearby',
+      address: p.address || p.neighborhood || '',
+      lat: p.lat,
+      lng: p.lng,
+      category: p.category,
+    });
+  }
+
+  for (const c of cards) {
+    pushCandidate({
+      id: c.placeId || c.id,
+      venueName: c.venueName,
+      neighborhood: c.neighborhood || stop1.neighborhood || 'Nearby',
+      address: c.address || c.neighborhood || '',
+      lat: c.lat,
+      lng: c.lng,
+      category: c.category,
+    });
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.walkMins - b.walkMins);
+
+  return candidates.slice(0, Math.max(1, limit)).map((c) => ({
+    id: c.id,
+    venueName: c.venueName,
+    neighborhood: c.neighborhood,
+    address: c.address,
+    lat: c.lat,
+    lng: c.lng,
+    walkMinsFromStop1: c.walkMins,
+    categoryLabel: stop2CategoryLabel(c.category),
+  }));
+}
+

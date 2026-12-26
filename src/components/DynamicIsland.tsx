@@ -33,6 +33,7 @@ interface DynamicIslandProps {
   partnerName: string;
   gameStatusText?: string;
   isIos?: boolean;
+  hideViewToggle?: boolean;
   onSelectLocation: (loc: { label: string; city: string; lat: number; lng: number }) => void;
   onAutoDetectLocation: () => void;
   onTogglePinDrop?: () => void;
@@ -74,6 +75,7 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
   partnerName,
   gameStatusText,
   isIos = false,
+  hideViewToggle = false,
   onSelectLocation,
   onAutoDetectLocation,
   onTogglePinDrop,
@@ -482,35 +484,37 @@ export const DynamicIsland: React.FC<DynamicIslandProps> = ({
               </div>
             </div>
 
-            <div className="island-control-row">
-              <span className="island-control-label">View</span>
-              <div className="segmented" role="group" aria-label="Viewport Mode">
-                <button
-                  type="button"
-                  className={`seg-btn${viewMode === 'desktop' ? ' is-active' : ''}`}
-                  style={{ height: 28, padding: '0 11px', fontSize: 13.5 }}
-                  onClick={() => {
-                    onViewModeChange('desktop');
-                    setExpanded(false);
-                  }}
-                >
-                  <Monitor size={14} strokeWidth={1.85} />
-                  <span>Desktop</span>
-                </button>
-                <button
-                  type="button"
-                  className={`seg-btn${viewMode === 'mobile' ? ' is-active' : ''}`}
-                  style={{ height: 28, padding: '0 11px', fontSize: 13.5 }}
-                  onClick={() => {
-                    onViewModeChange('mobile');
-                    setExpanded(false);
-                  }}
-                >
-                  <Smartphone size={14} strokeWidth={1.85} />
-                  <span>iOS Preview</span>
-                </button>
+            {!hideViewToggle && (
+              <div className="island-control-row">
+                <span className="island-control-label">View</span>
+                <div className="segmented" role="group" aria-label="Viewport Mode">
+                  <button
+                    type="button"
+                    className={`seg-btn${viewMode === 'desktop' ? ' is-active' : ''}`}
+                    style={{ height: 28, padding: '0 11px', fontSize: 13.5 }}
+                    onClick={() => {
+                      onViewModeChange('desktop');
+                      setExpanded(false);
+                    }}
+                  >
+                    <Monitor size={14} strokeWidth={1.85} />
+                    <span>Desktop</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`seg-btn${viewMode === 'mobile' ? ' is-active' : ''}`}
+                    style={{ height: 28, padding: '0 11px', fontSize: 13.5 }}
+                    onClick={() => {
+                      onViewModeChange('mobile');
+                      setExpanded(false);
+                    }}
+                  >
+                    <Smartphone size={14} strokeWidth={1.85} />
+                    <span>iOS Preview</span>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       )}

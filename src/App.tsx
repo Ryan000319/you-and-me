@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, SlidersHorizontal, X, Camera, Plus, Trash2 } from 'lucide-react';
+import {
+  Menu,
+  SlidersHorizontal,
+  X,
+  Camera,
+  Plus,
+  Trash2,
+  CalendarHeart,
+  MapPin,
+} from 'lucide-react';
 import { dealLocalDraftHand } from './data/gameDecks';
 import { DEFAULT_MIDPOINT } from './data/seedData';
 import type { ActiveLocationContext } from './services/aiService';
@@ -28,18 +37,26 @@ import {
 import type {
   AppSettings,
   DateInvitePayload,
+  DateStop2,
   DealtDraftCard,
   GameDeckKey,
   Place,
   PlayerDraftTurn,
   PolaroidMemory,
+  SavedDatePlan,
   ThemeKey,
 } from './types';
 import { parseInviteFromSearch, parsePlayFromSearch } from './utils/inviteUrl';
+import { CouplePassportBanner } from './components/CouplePassportBanner';
 import { DynamicIsland } from './components/DynamicIsland';
-import { HistorySidebar, type SavedDatePlan } from './components/HistorySidebar';
-import { MapCanvas } from './components/MapCanvas';
+import { HistorySidebar } from './components/HistorySidebar';
+import { MapCanvas, type MapRoutePair } from './components/MapCanvas';
 import { GameTablePane, type VibeFilterKey } from './components/GameTablePane';
+import {
+  MobileBottomSheet,
+  type BottomSheetDetent,
+} from './components/MobileBottomSheet';
+import { MobileTabBar, type MobileTabKey } from './components/MobileTabBar';
 import {
   PolaroidPassportModal,
   type PolaroidDraftSeed,
@@ -102,6 +119,9 @@ function cardToMapPlace(card: DealtDraftCard): Place {
     openUntil: '22:30',
     category: card.category,
     image: card.image || card.aerialImage || buildEsriAerialTileUrl(card.lat, card.lng, 16),
+    cuisine: card.cuisine,
+    openingHours: card.openingHours,
+    phone: card.phone,
     website: card.website,
     wikimediaCommons: card.wikimediaCommons,
     quote: card.subtitle,
@@ -135,6 +155,9 @@ function planToMapPlace(plan: SavedDatePlan): Place {
     openUntil: '22:30',
     category: 'bistro',
     image: plan.image || buildEsriAerialTileUrl(plan.lat, plan.lng, 16),
+    cuisine: plan.cuisine,
+    openingHours: plan.openingHours,
+    phone: plan.phone,
     website: plan.website,
     wikimediaCommons: plan.wikimediaCommons,
     quote: plan.dateIdea,
@@ -192,13 +215,22 @@ export const App: React.FC = () => {
   const [polaroidSeed, setPolaroidSeed] = useState<PolaroidDraftSeed | null>(null);
 
   // Modals & Viewport
+  const [isNativeMobile, setIsNativeMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(max-width: 960px)').matches;
+  });
   const [viewMode, setViewMode] = useState<'desktop' | 'mobile'>('desktop');
   const [iosTab, setIosTab] = useState<'pick' | 'saved'>('pick');
-  const [iosSheetState, setIosSheetState] = useState<'peek' | 'half' | 'full'>('half');
+  const [iosSheetState, setIosSheetState] = useState<BottomSheetDetent>('half');
   const [iosDrawerOpen, setIosDrawerOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileTab, setMobileTab] = useState<MobileTabKey>('pick');
+  const [mobileSheetDetent, setMobileSheetDetent] = useState<BottomSheetDetent>('half');
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'style' | 'ai'>('style');
   const [invitePlan, setInvitePlan] = useState<SavedDatePlan | null>(null);
 
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -209,6 +241,38 @@ export const App: React.FC = () => {
     setToastMsg(msg);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600);
+  }, []);
+
+  const openSettings = useCallback((tab: 'style' | 'ai' = 'style') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleMobileTabSelect = useCallback(
+    (tab: MobileTabKey) => {
+      if (tab === 'settings') {
+        openSettings('style');
+        return;
+      }
+      setSettingsOpen(false);
+      setMobileTab(tab);
+      setMobileSheetDetent((prev) => (prev === 'peek' ? 'half' : prev));
+    },
+    [openSettings]
+  );
+
+  // Detect real narrow/mobile viewports dynamically for true full-bleed iOS shell
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 960px)');
+    const onChange = (e: MediaQueryListEvent) => setIsNativeMobile(e.matches);
+    setIsNativeMobile(mql.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
   }, []);
 
   // Sync theme, font pairing, and meta theme-color
@@ -571,6 +635,9 @@ export const App: React.FC = () => {
       image: card.image,
       website: card.website,
       wikimediaCommons: card.wikimediaCommons,
+      cuisine: card.cuisine,
+      openingHours: card.openingHours,
+      phone: card.phone,
     };
     setPlans((prev) => [
       newPlan,
@@ -580,6 +647,45 @@ export const App: React.FC = () => {
     setFocusedPlaceId(card.id);
     setCameraNonce((n) => n + 1);
   };
+
+  const handleUpdatePlanStop2 = useCallback(
+    (planId: string, stop2: DateStop2 | undefined) => {
+      setPlans((prev) =>
+        prev.map((p) => (p.id === planId ? { ...p, stop2 } : p))
+      );
+      setChosenPlan((prev) =>
+        prev && prev.id === planId ? { ...prev, stop2 } : prev
+      );
+      setCameraNonce((n) => n + 1);
+    },
+    []
+  );
+
+  const handleUpdatePlanIdea = useCallback((planId: string, newIdea: string) => {
+    setPlans((prev) =>
+      prev.map((p) => (p.id === planId ? { ...p, dateIdea: newIdea } : p))
+    );
+    setChosenPlan((prev) =>
+      prev && prev.id === planId ? { ...prev, dateIdea: newIdea } : prev
+    );
+  }, []);
+
+  const activeRoutePair = useMemo<MapRoutePair | null>(() => {
+    if (!chosenPlan?.stop2) return null;
+    return {
+      from: {
+        lat: chosenPlan.lat,
+        lng: chosenPlan.lng,
+        label: chosenPlan.venueName,
+      },
+      to: {
+        lat: chosenPlan.stop2.lat,
+        lng: chosenPlan.stop2.lng,
+        label: chosenPlan.stop2.venueName,
+        walkMins: chosenPlan.stop2.walkMinsFromStop1,
+      },
+    };
+  }, [chosenPlan]);
 
   const handleSelectPlan = (plan: SavedDatePlan) => {
     setChosenPlan(plan);
@@ -591,7 +697,10 @@ export const App: React.FC = () => {
       lng: plan.lng,
     });
     setCameraNonce((n) => n + 1);
-    if (viewMode === 'mobile') {
+    if (isNativeMobile) {
+      setMobileTab('pick');
+      setMobileSheetDetent('half');
+    } else if (viewMode === 'mobile') {
       setIosTab('pick');
       setIosSheetState('half');
     }
@@ -608,7 +717,10 @@ export const App: React.FC = () => {
     const matchedCard = dealtCards.find((c) => c.id === pid);
     if (matchedCard) {
       if (chosenPlan) setChosenPlan(null);
-      if (viewMode === 'mobile') {
+      if (isNativeMobile) {
+        setMobileTab('pick');
+        if (mobileSheetDetent === 'peek') setMobileSheetDetent('half');
+      } else if (viewMode === 'mobile') {
         setIosTab('pick');
         if (iosSheetState === 'peek') setIosSheetState('half');
       }
@@ -627,7 +739,10 @@ export const App: React.FC = () => {
     setDeckSeed((s) => s + 97);
     setIosDrawerOpen(false);
     setMobileDrawerOpen(false);
-    if (viewMode === 'mobile') {
+    if (isNativeMobile) {
+      setMobileTab('pick');
+      setMobileSheetDetent('half');
+    } else if (viewMode === 'mobile') {
       setIosTab('pick');
       setIosSheetState('half');
     }
@@ -700,10 +815,331 @@ export const App: React.FC = () => {
     );
   }
 
+  const shortArea = activeLocation.label.split(',')[0].trim() || 'Nearby';
+  const mobileSheetTitle =
+    mobileTab === 'plans'
+      ? 'Saved Plans'
+      : mobileTab === 'memories'
+        ? 'Memories'
+        : chosenPlan
+          ? chosenPlan.venueName
+          : 'Pick a Date';
+  const mobileSheetSubtitle =
+    mobileTab === 'plans'
+      ? plans.length === 1
+        ? '1 saved date'
+        : `${plans.length} saved dates`
+      : mobileTab === 'memories'
+        ? memories.length === 1
+          ? '1 Polaroid'
+          : `${memories.length} Polaroids`
+        : chosenPlan
+          ? `${chosenPlan.neighborhood} · ${chosenPlan.walkMins} min walk`
+          : `Near ${shortArea}`;
+
   return (
     <div className="app-shell">
       <main className="workspace">
-        {viewMode === 'desktop' ? (
+        {isNativeMobile ? (
+          /* True Full-Bleed Native iPhone / iOS Shell (No fake status bar or bezel) */
+          <section className="native-ios-shell" aria-label="You and Me">
+            <div className="native-ios-map">
+              <DynamicIsland
+                areaLabel={activeLocation.label}
+                theme={settings.theme}
+                fontPairing={settings.fontPairing}
+                viewMode={viewMode}
+                liveTrace={null}
+                isLocating={isLocating}
+                locationSource={locationSource}
+                locationNotice={locationNotice}
+                pinDropMode={pinDropMode}
+                partnerJoined={false}
+                partnerName="Partner"
+                isIos={true}
+                hideViewToggle={true}
+                onSelectLocation={(loc) => {
+                  setIncomingPartnerCards(null);
+                  void applyLocationSelection(loc, false, 'manual', null);
+                }}
+                onAutoDetectLocation={() => {
+                  setIncomingPartnerCards(null);
+                  void handleAutoDetectLocation();
+                }}
+                onTogglePinDrop={() => setPinDropMode((v) => !v)}
+                onThemeChange={(theme) => setSettings((prev) => ({ ...prev, theme }))}
+                onFontChange={(fontPairing) => setSettings((prev) => ({ ...prev, fontPairing }))}
+                onViewModeChange={setViewMode}
+              />
+
+              <MapCanvas
+                places={mapPlaces}
+                activePlaceIds={activeMapPlaceIds}
+                selectedPlaceId={focusedPlaceId}
+                midpoint={activeMidpoint}
+                theme={settings.theme}
+                savedOnly={savedOnly}
+                compactIos={true}
+                cameraNonce={cameraNonce}
+                isLocating={isLocating}
+                pinDropMode={pinDropMode}
+                polaroidMemories={memories}
+                routePair={activeRoutePair}
+                onLocateMe={() => void handleAutoDetectLocation()}
+                onPickMapLocation={(lat, lng) => void handlePickMapLocation(lat, lng)}
+                onCancelPinDrop={() => setPinDropMode(false)}
+                onToggleSavedOnly={handleToggleSavedOnly}
+                onSelectPlace={handleMapSelectPlace}
+                onSelectMemory={(memId) => {
+                  const found = memories.find((m) => m.id === memId);
+                  if (found) handleSelectMemory(found);
+                }}
+              />
+            </div>
+
+            <MobileBottomSheet
+              detent={mobileSheetDetent}
+              onDetentChange={setMobileSheetDetent}
+              title={mobileSheetTitle}
+              subtitle={mobileSheetSubtitle}
+              ariaLabel={`${mobileSheetTitle} sheet`}
+              headerRight={
+                mobileTab === 'plans' ? (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ height: 32, padding: '0 11px', fontSize: 12.5 }}
+                    onClick={handleNewDate}
+                  >
+                    <Plus size={14} strokeWidth={2.2} aria-hidden="true" />
+                    <span>New Date</span>
+                  </button>
+                ) : mobileTab === 'memories' ? (
+                  <button
+                    type="button"
+                    className="btn-soft is-accent"
+                    style={{ height: 32, padding: '0 11px', fontSize: 12.5 }}
+                    onClick={() => openNewPolaroidFromPlan(chosenPlan)}
+                  >
+                    <Camera size={14} strokeWidth={2} aria-hidden="true" />
+                    <span>Add</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-soft"
+                    style={{ height: 30, padding: '0 10px', fontSize: 12.5 }}
+                    onClick={() =>
+                      setMobileSheetDetent((s) =>
+                        s === 'full' ? 'half' : s === 'peek' ? 'half' : 'full'
+                      )
+                    }
+                  >
+                    {mobileSheetDetent === 'full'
+                      ? 'Half'
+                      : mobileSheetDetent === 'peek'
+                        ? 'Open'
+                        : 'Expand'}
+                  </button>
+                )
+              }
+            >
+              {mobileTab === 'plans' ? (
+                <div
+                  style={{
+                    padding: '12px 14px 20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  {plans.length === 0 ? (
+                    <div className="sidebar-empty-box">
+                      <CalendarHeart
+                        size={22}
+                        strokeWidth={1.75}
+                        style={{ color: 'var(--accent)', opacity: 0.85 }}
+                        aria-hidden="true"
+                      />
+                      <p className="sidebar-empty-title">No dates picked yet</p>
+                      <p className="sidebar-empty-sub">
+                        Swipe through spot cards on Pick and tap Pick This Spot to save a plan here.
+                      </p>
+                    </div>
+                  ) : (
+                    <ul className="sidebar-clean-list" role="list">
+                      {plans.map((plan) => {
+                        const isActive = plan.id === chosenPlan?.id;
+                        return (
+                          <li key={plan.id} className="plan-list-row">
+                            <button
+                              type="button"
+                              className={`thread-item${isActive ? ' is-active' : ''}`}
+                              onClick={() => handleSelectPlan(plan)}
+                            >
+                              <div className="thread-top">
+                                <span className="thread-title">{plan.venueName}</span>
+                                <span className="thread-time tabular">{plan.createdAtLabel}</span>
+                              </div>
+                              <span className="thread-sub">
+                                <MapPin
+                                  size={12}
+                                  strokeWidth={2}
+                                  style={{ display: 'inline', verticalAlign: '-1px', marginRight: 4 }}
+                                  aria-hidden="true"
+                                />
+                                {plan.neighborhood} · {plan.walkMins} min walk
+                              </span>
+                              {plan.stop2 && (
+                                <span
+                                  className="plan-stop2-badge"
+                                  title={`Stop 2: ${plan.stop2.venueName} (${plan.stop2.walkMinsFromStop1} min walk)`}
+                                >
+                                  + Stop 2 · {plan.stop2.venueName}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="plan-delete-btn"
+                              aria-label={`Delete saved plan ${plan.venueName}`}
+                              title="Delete plan"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeletePlan(plan.id);
+                              }}
+                            >
+                              <Trash2 size={14} strokeWidth={1.9} aria-hidden="true" />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              ) : mobileTab === 'memories' ? (
+                <div
+                  style={{
+                    padding: '12px 14px 20px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 12,
+                  }}
+                >
+                  <CouplePassportBanner plans={plans} memories={memories} compact={true} />
+
+                  <button
+                    type="button"
+                    className="btn-soft is-accent"
+                    style={{ width: '100%', minHeight: 44 }}
+                    onClick={() => openNewPolaroidFromPlan(chosenPlan)}
+                  >
+                    <Camera
+                      size={16}
+                      strokeWidth={2}
+                      style={{ color: 'var(--accent)' }}
+                      aria-hidden="true"
+                    />
+                    <span>Add Polaroid Memory</span>
+                  </button>
+
+                  {memories.length === 0 ? (
+                    <div className="sidebar-empty-box">
+                      <Camera
+                        size={22}
+                        strokeWidth={1.75}
+                        style={{ color: 'var(--accent)', opacity: 0.85 }}
+                        aria-hidden="true"
+                      />
+                      <p className="sidebar-empty-title">Your memory map is empty</p>
+                      <p className="sidebar-empty-sub">
+                        Save a photo and a quick note after a date to pin a Polaroid onto your map.
+                      </p>
+                    </div>
+                  ) : (
+                    <ul className="sidebar-clean-list" role="list">
+                      {memories.map((mem) => {
+                        const thumb =
+                          mem.photoDataUrl ||
+                          mem.aerialFallbackUrl ||
+                          buildEsriAerialTileUrl(mem.lat, mem.lng, 16);
+                        return (
+                          <li key={mem.id}>
+                            <button
+                              type="button"
+                              className="album-polaroid-item"
+                              onClick={() => handleSelectMemory(mem)}
+                            >
+                              <img
+                                src={thumb}
+                                alt=""
+                                width={52}
+                                height={52}
+                                className="album-polaroid-thumb"
+                              />
+                              <div style={{ minWidth: 0 }}>
+                                <div className="thread-top">
+                                  <span className="thread-title">{mem.venueName}</span>
+                                  <span className="thread-time tabular">{mem.dateISO}</span>
+                                </div>
+                                <span className="thread-sub">
+                                  {mem.youNote || mem.neighborhood}
+                                </span>
+                              </div>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              ) : (
+                <GameTablePane
+                  vibeFilter={vibeFilter}
+                  cards={dealtCards}
+                  deckSeed={deckSeed}
+                  areaLabel={activeLocation.label}
+                  midpoint={{ lat: activeMidpoint.lat, lng: activeMidpoint.lng }}
+                  focusedPlaceId={focusedPlaceId}
+                  chosenPlan={chosenPlan}
+                  incomingPartnerTurn={incomingPartnerTurn}
+                  nearbyPlaces={localOsmPlaces}
+                  settings={settings}
+                  compactIos={true}
+                  onVibeFilterChange={(v) => {
+                    setIncomingPartnerCards(null);
+                    setVibeFilter(v);
+                    setChosenPlan(null);
+                  }}
+                  onNeedFreshCards={() => {
+                    setIncomingPartnerCards(null);
+                    setDeckSeed((s) => s + 97);
+                  }}
+                  onFocusCard={(card) => setFocusedPlaceId(card.id)}
+                  onPickSpot={handlePickSpot}
+                  onClearChosenPlan={() => setChosenPlan(null)}
+                  onClearIncomingTurn={() => {
+                    setIncomingPartnerTurn(null);
+                    setIncomingPartnerCards(null);
+                  }}
+                  onUpdatePlanStop2={handleUpdatePlanStop2}
+                  onUpdatePlanIdea={handleUpdatePlanIdea}
+                  onOpenSettings={openSettings}
+                  onOpenSurpriseInvite={(plan) => setInvitePlan(plan)}
+                  onOpenSaveMemory={(plan) => openNewPolaroidFromPlan(plan)}
+                  onToast={showToast}
+                />
+              )}
+            </MobileBottomSheet>
+
+            <MobileTabBar
+              activeTab={settingsOpen ? 'settings' : mobileTab}
+              plansCount={plans.length}
+              memoriesCount={memories.length}
+              onSelectTab={handleMobileTabSelect}
+            />
+          </section>
+        ) : viewMode === 'desktop' ? (
           <section className="desktop-shell" aria-label="You and Me Workspace">
             {mobileDrawerOpen && (
               <div
@@ -713,7 +1149,7 @@ export const App: React.FC = () => {
               />
             )}
 
-            {/* Left Sidebar: Calm 2-Tab Plans & Memories (becomes slide-over drawer on mobile <= 960px) */}
+            {/* Left Sidebar: Calm 2-Tab Plans & Memories */}
             <HistorySidebar
               plans={plans}
               activePlanId={chosenPlan?.id}
@@ -725,12 +1161,11 @@ export const App: React.FC = () => {
               onDeletePlan={handleDeletePlan}
               onSelectMemory={handleSelectMemory}
               onOpenNewPolaroid={() => openNewPolaroidFromPlan(chosenPlan)}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={() => openSettings('style')}
             />
 
             {/* Center Stage: Calm, Uncluttered Map */}
             <section className="pane pane-map" aria-label="Interactive Map">
-              {/* Mobile-only menu trigger (visible at <= 960px) */}
               <button
                 type="button"
                 className="mobile-menu-trigger"
@@ -777,6 +1212,7 @@ export const App: React.FC = () => {
                 isLocating={isLocating}
                 pinDropMode={pinDropMode}
                 polaroidMemories={memories}
+                routePair={activeRoutePair}
                 onLocateMe={() => void handleAutoDetectLocation()}
                 onPickMapLocation={(lat, lng) => void handlePickMapLocation(lat, lng)}
                 onCancelPinDrop={() => setPinDropMode(false)}
@@ -799,6 +1235,8 @@ export const App: React.FC = () => {
               focusedPlaceId={focusedPlaceId}
               chosenPlan={chosenPlan}
               incomingPartnerTurn={incomingPartnerTurn}
+              nearbyPlaces={localOsmPlaces}
+              settings={settings}
               onVibeFilterChange={(v) => {
                 setIncomingPartnerCards(null);
                 setVibeFilter(v);
@@ -815,13 +1253,16 @@ export const App: React.FC = () => {
                 setIncomingPartnerTurn(null);
                 setIncomingPartnerCards(null);
               }}
+              onUpdatePlanStop2={handleUpdatePlanStop2}
+              onUpdatePlanIdea={handleUpdatePlanIdea}
+              onOpenSettings={openSettings}
               onOpenSurpriseInvite={(plan) => setInvitePlan(plan)}
               onOpenSaveMemory={(plan) => openNewPolaroidFromPlan(plan)}
               onToast={showToast}
             />
           </section>
         ) : (
-          /* Clean iOS Mobile Preview Frame */
+          /* Desktop iOS Mobile Preview Frame */
           <section className="mobile-stage" aria-label="iOS Mobile Preview">
             <div className="iphone-frame">
               <div className="ios-screen">
@@ -880,6 +1321,7 @@ export const App: React.FC = () => {
                   isLocating={isLocating}
                   pinDropMode={pinDropMode}
                   polaroidMemories={memories}
+                  routePair={activeRoutePair}
                   onLocateMe={() => void handleAutoDetectLocation()}
                   onPickMapLocation={(lat, lng) => void handlePickMapLocation(lat, lng)}
                   onCancelPinDrop={() => setPinDropMode(false)}
@@ -902,7 +1344,7 @@ export const App: React.FC = () => {
                         <div className="brand-lockup">
                           <div className="brand-medallion" style={{ width: 32, height: 32 }}>
                             <img
-                              src="/images/brand-emblem.png"
+                              src={`${import.meta.env.BASE_URL}images/icon-192.png`}
                               alt=""
                               width={32}
                               height={32}
@@ -952,7 +1394,7 @@ export const App: React.FC = () => {
                         style={{ marginTop: 'auto', minHeight: 44 }}
                         onClick={() => {
                           setIosDrawerOpen(false);
-                          setSettingsOpen(true);
+                          openSettings('style');
                         }}
                       >
                         <span className="settings-dock-left">
@@ -1029,6 +1471,8 @@ export const App: React.FC = () => {
                         focusedPlaceId={focusedPlaceId}
                         chosenPlan={chosenPlan}
                         incomingPartnerTurn={incomingPartnerTurn}
+                        nearbyPlaces={localOsmPlaces}
+                        settings={settings}
                         compactIos={true}
                         onVibeFilterChange={(v) => {
                           setIncomingPartnerCards(null);
@@ -1046,12 +1490,16 @@ export const App: React.FC = () => {
                           setIncomingPartnerTurn(null);
                           setIncomingPartnerCards(null);
                         }}
+                        onUpdatePlanStop2={handleUpdatePlanStop2}
+                        onUpdatePlanIdea={handleUpdatePlanIdea}
+                        onOpenSettings={openSettings}
                         onOpenSurpriseInvite={(plan) => setInvitePlan(plan)}
                         onOpenSaveMemory={(plan) => openNewPolaroidFromPlan(plan)}
                         onToast={showToast}
                       />
                     ) : (
                       <div style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <CouplePassportBanner plans={plans} memories={memories} compact={true} />
                         {plans.map((p) => (
                           <div key={p.id} className="plan-list-row">
                             <button
@@ -1063,7 +1511,28 @@ export const App: React.FC = () => {
                                 <span className="thread-title">{p.venueName}</span>
                                 <span className="thread-time tabular">{p.createdAtLabel}</span>
                               </div>
-                              <span className="thread-sub">{p.neighborhood} · {p.walkMins} min walk</span>
+                              <span className="thread-sub">
+                                {p.neighborhood} · {p.walkMins} min walk
+                                {p.stop2 && (
+                                  <span
+                                    title={`Stop 2: ${p.stop2.venueName} (${p.stop2.walkMinsFromStop1} min walk)`}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      marginLeft: 6,
+                                      padding: '1px 6px',
+                                      borderRadius: 999,
+                                      fontSize: 11,
+                                      fontWeight: 700,
+                                      background: 'var(--accent-wash)',
+                                      color: 'var(--accent)',
+                                      verticalAlign: '1px',
+                                    }}
+                                  >
+                                    + Stop 2
+                                  </span>
+                                )}
+                              </span>
                             </button>
                             <button
                               type="button"
@@ -1109,7 +1578,9 @@ export const App: React.FC = () => {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          initialTab={settingsTab}
           onUpdateSettings={setSettings}
+          onToast={showToast}
           onClose={() => setSettingsOpen(false)}
         />
       )}
@@ -1119,6 +1590,7 @@ export const App: React.FC = () => {
           places={[planToMapPlace(invitePlan), ...mapPlaces.filter((p) => p.id !== (invitePlan.placeId || invitePlan.id))]}
           initialPlaceId={invitePlan.placeId || invitePlan.id}
           initialPlotTwist={invitePlan.dateIdea}
+          initialStop2={invitePlan.stop2}
           theme={settings.theme}
           fontPairing={settings.fontPairing}
           onToast={showToast}

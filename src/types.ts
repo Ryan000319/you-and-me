@@ -265,7 +265,44 @@ export interface DealtDraftCard {
   image?: string;
   website?: string;
   wikimediaCommons?: string;
+  cuisine?: string;
+  openingHours?: string;
+  phone?: string;
   aerialImage?: string;
+}
+
+export interface DateStop2 {
+  id: string;
+  venueName: string;
+  neighborhood: string;
+  address: string;
+  lat: number;
+  lng: number;
+  walkMinsFromStop1: number;
+  categoryLabel: string;
+}
+
+export interface SavedDatePlan {
+  id: string;
+  venueName: string;
+  neighborhood: string;
+  city: string;
+  address: string;
+  lat: number;
+  lng: number;
+  walkMins: number;
+  categoryLabel: string;
+  dateIdea: string;
+  createdAtLabel: string;
+  matchedTogether?: boolean;
+  placeId?: string;
+  image?: string;
+  website?: string;
+  wikimediaCommons?: string;
+  cuisine?: string;
+  openingHours?: string;
+  phone?: string;
+  stop2?: DateStop2;
 }
 
 export interface PlotTwistStamp {

@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Copy, CalendarPlus, ExternalLink, Lock } from 'lucide-react';
-import type { DateInvitePayload, FontPairingKey, Place, ThemeKey } from '../types';
+import { X, Share2, CalendarPlus, ExternalLink, Lock, MapPin } from 'lucide-react';
+import type { DateInvitePayload, DateStop2, FontPairingKey, Place, ThemeKey } from '../types';
 import { downloadDateInviteIcs } from '../utils/ics';
 import { buildInviteShareUrl } from '../utils/inviteUrl';
+import { shareOrCopyLink } from '../utils/share';
 import { buildEsriAerialTileUrl } from '../services/photoVault';
 
 interface DateInviteModalProps {
   places: Place[];
   initialPlaceId: string;
   initialPlotTwist?: string;
+  initialStop2?: DateStop2;
   theme: ThemeKey;
   fontPairing: FontPairingKey;
   onToast: (message: string) => void;
@@ -43,6 +45,7 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
   places,
   initialPlaceId,
   initialPlotTwist,
+  initialStop2,
   theme,
   fontPairing,
   onToast,
@@ -58,7 +61,11 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
   const [clueText, setClueText] = useState(
     'Dress cozy and bring your appetite — tap the wax seal when we meet.'
   );
-  const [personalNote, setPersonalNote] = useState('Looking forward to spending tonight with you.');
+  const [personalNote, setPersonalNote] = useState(() =>
+    initialStop2
+      ? `Looking forward to spending tonight with you. Stop 2 afterward: ${initialStop2.venueName} (${initialStop2.walkMinsFromStop1} min walk)`
+      : 'Looking forward to spending tonight with you.'
+  );
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -121,15 +128,29 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
 
   if (!venue || !payload) return null;
 
-  const handleCopyLink = () => {
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(shareUrl).catch(() => {});
+  const handleShareInviteLink = async () => {
+    const outcome = await shareOrCopyLink({
+      title: isMystery ? 'You have a surprise date invite!' : `Date invite: ${venue.name}`,
+      text: isMystery
+        ? `Tap the wax seal to reveal our date spot for ${dateStr} at ${timeStr}.`
+        : `Join me at ${venue.name} on ${dateStr} at ${timeStr}.`,
+      url: shareUrl,
+    });
+    if (outcome === 'shared') {
+      onToast(
+        isMystery
+          ? 'Shared wax-sealed surprise invite!'
+          : 'Shared date invite!'
+      );
+    } else if (outcome === 'copied') {
+      onToast(
+        isMystery
+          ? 'Wax-sealed surprise invite link copied!'
+          : 'Date invite link copied!'
+      );
+    } else if (outcome === 'failed') {
+      onToast('Could not share invite link — try copying the preview URL.');
     }
-    onToast(
-      isMystery
-        ? 'Wax-sealed surprise invite link copied!'
-        : 'Date invite link copied!'
-    );
   };
 
   const handleDownloadIcs = () => {
@@ -286,10 +307,10 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                   className="btn-primary"
                   style={{ minHeight: 48, flex: 1 }}
                   autoFocus
-                  onClick={handleCopyLink}
+                  onClick={() => void handleShareInviteLink()}
                 >
-                  <Copy size={16} strokeWidth={2} aria-hidden="true" />
-                  <span>Copy Invite Link</span>
+                  <Share2 size={16} strokeWidth={2} aria-hidden="true" />
+                  <span>Share Invite Link</span>
                 </button>
                 <button
                   type="button"
@@ -356,7 +377,7 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                     </div>
                     <div className="wax-seal-badge is-accepted">
                       <img
-                        src="/images/date-seal.png"
+                        src={`${import.meta.env.BASE_URL}images/date-seal.png`}
                         alt=""
                         width={58}
                         height={58}
@@ -364,6 +385,17 @@ export const DateInviteModal: React.FC<DateInviteModalProps> = ({
                       />
                     </div>
                   </div>
+
+                  {initialStop2 && (
+                    <div className="venue-meta-chips">
+                      <span className="venue-meta-chip">
+                        <MapPin size={12} strokeWidth={2} aria-hidden="true" />
+                        <span>
+                          Stop 2 · {initialStop2.venueName} ({initialStop2.walkMinsFromStop1} min walk)
+                        </span>
+                      </span>
+                    </div>
+                  )}
 
                   {isMystery && (
                     <div className="mystery-clue-box">

@@ -9,26 +9,10 @@ import {
   X,
 } from 'lucide-react';
 import { buildEsriAerialTileUrl } from '../services/photoVault';
-import type { PolaroidMemory } from '../types';
+import type { PolaroidMemory, SavedDatePlan } from '../types';
+import { CouplePassportBanner } from './CouplePassportBanner';
 
-export interface SavedDatePlan {
-  id: string;
-  venueName: string;
-  neighborhood: string;
-  city: string;
-  address: string;
-  lat: number;
-  lng: number;
-  walkMins: number;
-  categoryLabel: string;
-  dateIdea: string;
-  createdAtLabel: string;
-  matchedTogether?: boolean;
-  placeId?: string;
-  image?: string;
-  website?: string;
-  wikimediaCommons?: string;
-}
+export type { SavedDatePlan } from '../types';
 
 interface HistorySidebarProps {
   plans: SavedDatePlan[];
@@ -69,7 +53,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
         <div className="brand-lockup">
           <div className="brand-medallion">
             <img
-              src="/images/brand-emblem.png"
+              src={`${import.meta.env.BASE_URL}images/icon-192.png`}
               alt=""
               width={36}
               height={36}
@@ -184,6 +168,14 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                           />
                           {plan.neighborhood} · {plan.walkMins} min walk
                         </span>
+                        {plan.stop2 && (
+                          <span
+                            className="plan-stop2-badge"
+                            title={`Stop 2: ${plan.stop2.venueName} (${plan.stop2.walkMinsFromStop1} min walk)`}
+                          >
+                            + Stop 2 · {plan.stop2.venueName}
+                          </span>
+                        )}
                       </button>
                       {onDeletePlan && (
                         <button
@@ -209,6 +201,8 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
 
         {activeTab === 'memories' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <CouplePassportBanner plans={plans} memories={memories} />
+
             <button
               type="button"
               className="btn-soft is-accent"

@@ -31,3 +31,9 @@ jobs:
 
       - name: Build production bundle
         run: npm run build
+
+      - name: Verify PWA build artifacts
+        run: |
+          test -s dist/index.html
+          test -s dist/manifest.webmanifest
+          test -s dist/sw.js

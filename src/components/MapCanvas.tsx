@@ -35,6 +35,11 @@ export interface MapPawnInfo {
   walkMins: number;
 }
 
+export interface MapRoutePair {
+  from: { lat: number; lng: number; label: string };
+  to: { lat: number; lng: number; label: string; walkMins?: number };
+}
+
 interface MapCanvasProps {
   places: Place[];
   activePlaceIds: string[];
@@ -50,6 +55,7 @@ interface MapCanvasProps {
   polaroidMemories?: PolaroidMemory[];
   youPawn?: MapPawnInfo;
   partnerPawn?: MapPawnInfo;
+  routePair?: MapRoutePair | null;
   onLocateMe?: () => void;
   onPickMapLocation?: (lat: number, lng: number) => void;
   onCancelPinDrop?: () => void;
@@ -147,6 +153,13 @@ type PaintPropKey =
   | 'text-halo-color'
   | 'text-halo-width';
 
+function getRouteAccentColor(theme: ThemeKey, mode: MapStyleMode): string {
+  if (mode === 'satellite') return '#FF8FA8';
+  if (theme === 'lavender') return '#F29CB4';
+  if (theme === 'peach') return '#E07464';
+  return '#DF6C88';
+}
+
 /**
  * Synchronizes OpenFreeMap `liberty` vector layers, 3D building extrusions,
  * Starlit Lavender twilight dark-mode paints, and Esri World Imagery Satellite hybrid mode.
@@ -210,7 +223,11 @@ function syncMapStyleAndTheme(
   }
 
   for (const layer of style.layers) {
-    if (layer.id === 'esri-satellite-layer' || layer.id === 'couple-path-line') {
+    if (
+      layer.id === 'esri-satellite-layer' ||
+      layer.id === 'couple-path-line' ||
+      layer.id === 'ym-stop2-route'
+    ) {
       continue;
     }
 
@@ -361,21 +378,14 @@ function syncMapStyleAndTheme(
     }
   }
 
-  if (map.getLayer('couple-path-line')) {
-    try {
-      map.setPaintProperty(
-        'couple-path-line',
-        'line-color',
-        mode === 'satellite'
-          ? '#FF8FA8'
-          : theme === 'lavender'
-            ? '#F29CB4'
-            : theme === 'peach'
-              ? '#E07464'
-              : '#DF6C88'
-      );
-    } catch {
-      // Ignore
+  const routeColor = getRouteAccentColor(theme, mode);
+  for (const routeLayerId of ['couple-path-line', 'ym-stop2-route']) {
+    if (map.getLayer(routeLayerId)) {
+      try {
+        map.setPaintProperty(routeLayerId, 'line-color', routeColor);
+      } catch {
+        // Ignore
+      }
     }
   }
 }
@@ -417,6 +427,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   polaroidMemories = [],
   youPawn,
   partnerPawn,
+  routePair = null,
   onLocateMe,
   onPickMapLocation,
   onCancelPinDrop,
@@ -446,6 +457,24 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   const [mapLoaded, setMapLoaded] = useState(false);
   const [fallbackScale, setFallbackScale] = useState(1);
 
+  const getSafeCamPadding = () => {
+    const hostH = mapHostRef.current?.clientHeight || 740;
+    if (compactIos) {
+      return {
+        top: Math.min(88, Math.round(hostH * 0.14)),
+        bottom: Math.min(340, Math.max(96, Math.round(hostH * 0.44))),
+        left: 36,
+        right: 36,
+      };
+    }
+    return {
+      top: 76,
+      bottom: Math.min(250, Math.max(80, Math.round(hostH * 0.32))),
+      left: 40,
+      right: 56,
+    };
+  };
+
   const visiblePlaces = useMemo(() => {
     const activeSet = new Set(activePlaceIds);
     return places.filter((p) => {
@@ -471,9 +500,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     let map: maplibregl.Map | null = null;
     let disposed = false;
     let loaded = false;
-    const camPadding = compactIos
-      ? { top: 88, bottom: 370, left: 36, right: 36 }
-      : { top: 76, bottom: 250, left: 40, right: 56 };
+    const camPadding = getSafeCamPadding();
 
     const loadGuardTimer = window.setTimeout(() => {
       if (!loaded && !disposed) {
@@ -617,6 +644,41 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     };
   }, [useFallback, compactIos]);
 
+  // Keep MapLibre canvas sized cleanly during iOS Safari toolbar collapse & orientation changes
+  useEffect(() => {
+    if (useFallback || !mapHostRef.current) return;
+    const host = mapHostRef.current;
+    let rafId: number | null = null;
+    const scheduleResize = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        try {
+          mapRef.current?.resize();
+        } catch {
+          // Ignore if map was already disposed
+        }
+      });
+    };
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        scheduleResize();
+      });
+      observer.observe(host);
+    }
+    window.addEventListener('orientationchange', scheduleResize);
+    window.visualViewport?.addEventListener('resize', scheduleResize);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('orientationchange', scheduleResize);
+      window.visualViewport?.removeEventListener('resize', scheduleResize);
+    };
+  }, [useFallback, mapLoaded]);
+
   // Sync paints, 3D building visibility, and Satellite hybrid layers when theme or mode changes
   useEffect(() => {
     const map = mapRef.current;
@@ -629,6 +691,97 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       originalVisRef.current
     );
   }, [theme, mapStyleMode, mapLoaded, useFallback]);
+
+  // Add/update/clean up 2-stop dashed walking route layer (ym-stop2-route)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoaded || useFallback) return;
+
+    const hasValidRoute =
+      Boolean(routePair) &&
+      Number.isFinite(routePair!.from.lat) &&
+      Number.isFinite(routePair!.from.lng) &&
+      Number.isFinite(routePair!.to.lat) &&
+      Number.isFinite(routePair!.to.lng);
+
+    if (!hasValidRoute || !routePair) {
+      try {
+        if (map.getLayer('ym-stop2-route')) {
+          map.removeLayer('ym-stop2-route');
+        }
+        if (map.getSource('ym-stop2-route')) {
+          map.removeSource('ym-stop2-route');
+        }
+      } catch {
+        // Ignore cleanup errors during teardown
+      }
+      return;
+    }
+
+    const lineData: GeoJSON.FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {
+            from: routePair.from.label,
+            to: routePair.to.label,
+          },
+          geometry: {
+            type: 'LineString',
+            coordinates: [
+              [routePair.from.lng, routePair.from.lat],
+              [routePair.to.lng, routePair.to.lat],
+            ],
+          },
+        },
+      ],
+    };
+
+    try {
+      const existingSource = map.getSource('ym-stop2-route') as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      if (existingSource) {
+        existingSource.setData(lineData);
+      } else {
+        map.addSource('ym-stop2-route', {
+          type: 'geojson',
+          data: lineData,
+        });
+      }
+
+      const routeColor = getRouteAccentColor(theme, mapStyleModeRef.current);
+      if (!map.getLayer('ym-stop2-route')) {
+        map.addLayer({
+          id: 'ym-stop2-route',
+          type: 'line',
+          source: 'ym-stop2-route',
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': routeColor,
+            'line-width': 3.5,
+            'line-dasharray': [2.2, 2.2],
+            'line-opacity': 0.92,
+          },
+        });
+      } else {
+        map.setPaintProperty('ym-stop2-route', 'line-color', routeColor);
+      }
+    } catch {
+      // Ignore transient style-not-ready errors
+    }
+  }, [
+    routePair?.from.lat,
+    routePair?.from.lng,
+    routePair?.from.label,
+    routePair?.to.lat,
+    routePair?.to.lng,
+    routePair?.to.label,
+    theme,
+    mapLoaded,
+    useFallback,
+  ]);
 
   const handleModeSwitch = (nextMode: MapStyleMode) => {
     setMapStyleMode(nextMode);
@@ -643,7 +796,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     }
   };
 
-  // Update GeoJSON couple path & smoothly reframe camera when midpoint or visible places change
+  // Update GeoJSON couple path & smoothly reframe camera when midpoint, visible places, or Stop 2 route change
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapLoaded || useFallback) return;
@@ -695,13 +848,14 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       });
     }
 
-    const groupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}|${cameraNonce}`;
+    const routeKey = routePair
+      ? `${routePair.from.lat.toFixed(4)},${routePair.from.lng.toFixed(4)}->${routePair.to.lat.toFixed(4)},${routePair.to.lng.toFixed(4)}`
+      : '';
+    const groupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}|${routeKey}|${cameraNonce}`;
     lastCameraGroupRef.current = groupKey;
 
     const is3d = mapStyleModeRef.current === '3d';
-    const camPadding = compactIos
-      ? { top: 88, bottom: 370, left: 36, right: 36 }
-      : { top: 76, bottom: 250, left: 40, right: 56 };
+    const camPadding = getSafeCamPadding();
 
     const nearbyVisible = visiblePlaces.filter(
       (p) =>
@@ -710,7 +864,25 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         Math.hypot(p.lat - midpoint.lat, p.lng - midpoint.lng) < 0.35
     );
 
-    if (nearbyVisible.length >= 2) {
+    if (
+      routePair &&
+      Number.isFinite(routePair.from.lat) &&
+      Number.isFinite(routePair.from.lng) &&
+      Number.isFinite(routePair.to.lat) &&
+      Number.isFinite(routePair.to.lng)
+    ) {
+      const bounds = new maplibregl.LngLatBounds();
+      bounds.extend([routePair.from.lng, routePair.from.lat]);
+      bounds.extend([routePair.to.lng, routePair.to.lat]);
+      map.fitBounds(bounds, {
+        padding: camPadding,
+        maxZoom: compactIos ? 15.2 : 15.6,
+        pitch: is3d ? PITCH_3D : 0,
+        bearing: is3d ? BEARING_3D : 0,
+        duration: 750,
+        essential: true,
+      });
+    } else if (nearbyVisible.length >= 2) {
       const bounds = new maplibregl.LngLatBounds();
       bounds.extend([midpoint.lng, midpoint.lat]);
       for (const p of nearbyVisible) {
@@ -745,6 +917,10 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
     youPawn?.lng,
     partnerPawn?.lat,
     partnerPawn?.lng,
+    routePair?.from.lat,
+    routePair?.from.lng,
+    routePair?.to.lat,
+    routePair?.to.lng,
     mysteryStops.length,
     visiblePlacesKey,
     cameraNonce,
@@ -954,12 +1130,42 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         .addTo(map);
       markersRef.current.push(marker);
     });
+
+    // Subtle Stop 2 walking-route pill marker
+    if (
+      routePair &&
+      Number.isFinite(routePair.to.lat) &&
+      Number.isFinite(routePair.to.lng)
+    ) {
+      const stop2El = document.createElement('div');
+      stop2El.className = 'ym-stop2-pill';
+      const walkLabel =
+        typeof routePair.to.walkMins === 'number'
+          ? `Stop 2 · ${Math.max(1, Math.round(routePair.to.walkMins))}m walk`
+          : `Stop 2 · ${routePair.to.label.slice(0, 18)}`;
+      stop2El.title = routePair.to.label;
+      stop2El.setAttribute('aria-label', `${walkLabel}, ${routePair.to.label}`);
+      stop2El.style.cssText =
+        'display:inline-flex;align-items:center;gap:6px;padding:5px 11px 5px 7px;border-radius:999px;' +
+        'background:var(--surface-card, #FFFDFB);color:var(--ink-primary, #3B252E);' +
+        'border:2px solid var(--accent, #D96380);box-shadow:0 8px 20px rgba(59,37,46,0.2);' +
+        'font-family:var(--font-display, sans-serif);font-size:12px;font-weight:700;white-space:nowrap;' +
+        'z-index:11;pointer-events:auto;';
+      stop2El.innerHTML =
+        '<span style="width:19px;height:19px;border-radius:50%;background:var(--accent, #D96380);color:var(--accent-ink, #FFF);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:800;flex-shrink:0;">2</span>' +
+        `<span class="tabular">${escapeHtml(walkLabel)}</span>`;
+      const stop2Marker = new maplibregl.Marker({ element: stop2El, anchor: 'bottom' })
+        .setLngLat([routePair.to.lng, routePair.to.lat])
+        .addTo(map);
+      markersRef.current.push(stop2Marker);
+    }
   }, [
     visiblePlaces,
     selectedPlaceId,
     midpoint,
     youPawn,
     partnerPawn,
+    routePair,
     mysteryStops,
     polaroidMemories,
     useFallback,
@@ -973,8 +1179,8 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
   // Smooth flyTo when user picks a specific place within the current view
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapLoaded || useFallback || !selectedPlaceId) return;
-    const currentGroupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}|${cameraNonce}`;
+    if (!map || !mapLoaded || useFallback || !selectedPlaceId || routePair) return;
+    const currentGroupKey = `${midpoint.lat.toFixed(4)},${midpoint.lng.toFixed(4)}|${visiblePlacesKey}||${cameraNonce}`;
     if (lastCameraGroupRef.current !== currentGroupKey) {
       return;
     }
@@ -988,13 +1194,11 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
       zoom: compactIos ? 14.7 : 15.4,
       pitch: is3d ? PITCH_3D : 0,
       bearing: is3d ? BEARING_3D : 0,
-      padding: compactIos
-        ? { top: 88, bottom: 370, left: 36, right: 36 }
-        : { top: 76, bottom: 250, left: 40, right: 56 },
+      padding: getSafeCamPadding(),
       duration: 650,
       essential: true,
     });
-  }, [selectedPlaceId, mapLoaded, useFallback, compactIos]);
+  }, [selectedPlaceId, mapLoaded, useFallback, compactIos, routePair]);
 
   const handleRecenter = () => {
     if (mapRef.current && !useFallback) {
@@ -1004,9 +1208,7 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
         zoom: defaultZoom,
         pitch: is3d ? PITCH_3D : 0,
         bearing: is3d ? BEARING_3D : 0,
-        padding: compactIos
-          ? { top: 88, bottom: 370, left: 36, right: 36 }
-          : { top: 76, bottom: 250, left: 40, right: 56 },
+        padding: getSafeCamPadding(),
         duration: 600,
       });
     } else {
@@ -1409,6 +1611,61 @@ export const MapCanvas: React.FC<MapCanvasProps> = ({
                 </button>
               );
             })}
+
+            {routePair && (
+              <div
+                className="ym-stop2-pill is-fallback"
+                title={routePair.to.label}
+                aria-label={
+                  typeof routePair.to.walkMins === 'number'
+                    ? `Stop 2 · ${Math.max(1, Math.round(routePair.to.walkMins))}m walk, ${routePair.to.label}`
+                    : `Stop 2 · ${routePair.to.label}`
+                }
+                style={{
+                  position: 'absolute',
+                  left: compactIos ? '62%' : '64%',
+                  top: compactIos ? '36%' : '44%',
+                  transform: 'translate(-50%, -50%)',
+                  zIndex: 11,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '5px 11px 5px 7px',
+                  borderRadius: 999,
+                  background: 'var(--surface-card)',
+                  color: 'var(--ink-primary)',
+                  border: '2px solid var(--accent)',
+                  boxShadow: '0 8px 20px rgba(59,37,46,0.18)',
+                  fontFamily: 'var(--font-display)',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                <span
+                  style={{
+                    width: 19,
+                    height: 19,
+                    borderRadius: '50%',
+                    background: 'var(--accent)',
+                    color: 'var(--accent-ink)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: 11,
+                    fontWeight: 800,
+                    flexShrink: 0,
+                  }}
+                >
+                  2
+                </span>
+                <span className="tabular">
+                  {typeof routePair.to.walkMins === 'number'
+                    ? `Stop 2 · ${Math.max(1, Math.round(routePair.to.walkMins))}m walk`
+                    : `Stop 2 · ${routePair.to.label.slice(0, 18)}`}
+                </span>
+              </div>
+            )}
           </div>
         </div>
       )}

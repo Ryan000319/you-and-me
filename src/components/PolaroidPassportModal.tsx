@@ -220,7 +220,7 @@ export const PolaroidPassportModal: React.FC<PolaroidPassportModalProps> = ({
                 </div>
                 <div className="wax-seal-badge is-accepted" style={{ width: 42, height: 42 }}>
                   <img
-                    src="/images/date-seal.png"
+                    src={`${import.meta.env.BASE_URL}images/date-seal.png`}
                     alt=""
                     width={42}
                     height={42}

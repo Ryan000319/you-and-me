@@ -5,6 +5,7 @@ import {
   extractCravingKeyword,
   extractExplicitLocationFromPrompt,
   fetchProviderModels,
+  generateAiDateTwist,
   parseJsonPayload,
   PROVIDER_META,
   resetRecentRecommendations,
@@ -399,5 +400,160 @@ describe('aiService', () => {
     expect(result.places.every((p) => p.hasRealRating === false && p.rating === 0)).toBe(true);
     expect(result.followUpQuestions?.length).toBeGreaterThan(0);
     expect(result.trace.steps.length).toBe(3);
+  });
+
+  describe('generateAiDateTwist', () => {
+    const sampleInput = {
+      venueName: 'Matcha Kissa Nori',
+      neighborhood: 'Nakameguro',
+      category: 'matcha',
+      cuisine: 'japanese;tea',
+      mood: 'rainy cozy vibe',
+    };
+
+    it('returns a helpful error without calling fetch when Gemini key is absent', async () => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+      const missingRes = await generateAiDateTwist(sampleInput, DEFAULT_SETTINGS);
+      expect(missingRes.ok).toBe(false);
+      expect(missingRes.twist).toBeUndefined();
+      expect(missingRes.error).toBe(
+        'Add a free Gemini API key in Settings to generate custom AI twists.',
+      );
+
+      const blankKeyRes = await generateAiDateTwist(sampleInput, {
+        ...DEFAULT_SETTINGS,
+        providerKeys: { gemini: '   ' },
+      });
+      expect(blankKeyRes.ok).toBe(false);
+      expect(blankKeyRes.error).toContain('Gemini API key');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('calls Gemini with x-goog-api-key header and returns a sanitized twist on success', async () => {
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: '> "**Order two warm bowls** and trade your first spoonful before speaking! 🍵✨"',
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+      const settings: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        providerKeys: { gemini: 'AIzaTestFakeKey1234567890abcd' },
+        providerModels: {
+          ...DEFAULT_SETTINGS.providerModels,
+          gemini: 'gemini-3.5-flash-lite',
+        },
+      };
+
+      const res = await generateAiDateTwist(sampleInput, settings);
+
+      expect(res.ok).toBe(true);
+      expect(res.error).toBeUndefined();
+      expect(res.twist).toBe(
+        'Order two warm bowls and trade your first spoonful before speaking!',
+      );
+      expect(res.twist && /\p{Extended_Pictographic}/u.test(res.twist)).toBe(false);
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(String(url)).toContain(
+        'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
+      );
+      expect(String(url)).not.toContain('AIzaTestFakeKey');
+      const headers = (init as RequestInit)?.headers as Record<string, string>;
+      expect(headers['x-goog-api-key']).toBe('AIzaTestFakeKey1234567890abcd');
+      const reqBody = String((init as RequestInit)?.body || '');
+      expect(reqBody).toContain('Matcha Kissa Nori');
+      expect(reqBody).toContain('Nakameguro');
+      expect(reqBody).toContain('japanese;tea');
+      expect(reqBody).toContain('rainy cozy vibe');
+    });
+
+    it('supports AQ. keys, falls back to gemini-3.5-flash-lite on 404, and trims long twists to 200 chars', async () => {
+      const longText = `"${'Share one pastry and rate the crunch out of ten together. '.repeat(6)}"`;
+      const fetchMock = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({ error: { message: 'models/gemini-2.5-flash is not found' } }),
+            { status: 404, headers: { 'Content-Type': 'application/json' } },
+          ),
+        )
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              candidates: [{ content: { parts: [{ text: longText }] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+
+      const settings: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        providerKeys: { gemini: 'AQ.FakeAuthKey9876543210' },
+        providerModels: {
+          ...DEFAULT_SETTINGS.providerModels,
+          gemini: 'gemini-2.5-flash',
+        },
+      };
+
+      const res = await generateAiDateTwist(sampleInput, settings);
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[0][0])).toContain('gemini-2.5-flash:generateContent');
+      expect(String(fetchMock.mock.calls[1][0])).toContain(
+        'gemini-3.5-flash-lite:generateContent',
+      );
+      const secondHeaders = (fetchMock.mock.calls[1][1] as RequestInit)?.headers as Record<
+        string,
+        string
+      >;
+      expect(secondHeaders['x-goog-api-key']).toBe('AQ.FakeAuthKey9876543210');
+
+      expect(res.ok).toBe(true);
+      expect(res.twist).toBeDefined();
+      expect(res.twist!.length).toBeLessThanOrEqual(200);
+      expect(res.twist!.startsWith('"')).toBe(false);
+    });
+
+    it('handles HTTP errors and network failures cleanly without throwing', async () => {
+      vi.spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: { message: 'API key invalid' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockRejectedValueOnce(new Error('Network offline'));
+
+      const settings: AppSettings = {
+        ...DEFAULT_SETTINGS,
+        providerKeys: { gemini: 'AIzaInvalidKey12345' },
+      };
+
+      const httpErr = await generateAiDateTwist(sampleInput, settings);
+      expect(httpErr.ok).toBe(false);
+      expect(httpErr.twist).toBeUndefined();
+      expect(httpErr.error).toContain('401');
+
+      const netErr = await generateAiDateTwist(sampleInput, settings);
+      expect(netErr.ok).toBe(false);
+      expect(netErr.twist).toBeUndefined();
+      expect(netErr.error).toContain('Network offline');
+    });
   });
 });
